@@ -1,58 +1,44 @@
 # ChaosPilot · Three-minute face-cam demo
 
-Keep your camera in the top-right corner, clear of the approval controls. Open Overview in a fresh session. Keep a second tab with a completed, genuine report from this deployment if available. Close developer tools, account pages and terminals containing credentials.
+Keep your camera clear of the approval panel. Start on [Overview](https://chaospilot-production-b97cffab.up.railway.app). The script follows the verified browser run. Use the values on your screen. Keep a completed investigation from your own session in History for longer provider delays.
 
-**Before recording:** confirm Settings shows a configured model, the public investigation reaches both approvals, and the report reopens from History. If any check fails, use the fallback below. Replace bracketed prompts with what you actually see.
+## 0:00–0:20 · Face camera
 
-**Suggested face-cam example.** “All four checkouts succeeded both times, but the first run charged one order twice. Idempotency removed the extra charge. If I had monitored only HTTP success, I would have missed the bug.” Use this only with the duplicate scenario.
+“Hi, I’m Drishti. Would you ship a checkout change that cuts waiting time by two thirds? I almost would, until I looked at what happened to the payments. I built ChaosPilot to test changes like that before they reach customers.”
 
-**Rehearsal example from production.** If showing the recorded latency result, say “The fault raised P95 from 23 to 336 milliseconds. A shorter deadline got it down to 108, but every checkout timed out and four payments still went through. I would not ship that change alone.” If your live run differs, read its actual results instead. The observed outage run reduced retries from 20 to 1 without restoring checkout availability.
+## 0:20–0:40 · Share Overview, click Sample normal traffic, then Start Resilience Investigation
 
-## 0:00–0:20 · Face camera, then share Overview
+“These five services make real HTTP calls inside a sandbox. The orders and payments are synthetic. Here’s the normal checkout path. I’ll start a fresh investigation so we can see what the system decides to test.”
 
-“Hi, I’m Drishti. I built ChaosPilot to answer a question about checkout failures. If a payment service slows down, can we protect the order service without creating another problem, like charging a customer after their order fails?”
+## 0:40–1:05 · Open the analyst event and Competing hypotheses
 
-## 0:20–0:40 · Sample normal traffic and select Payment
+“The timeline is updating live. Groq asked the MCP server which experiments were available. The analyst estimates what each test could teach us. The application ranks those estimates against cost and risk. I can inspect the decision and the tool result here.”
 
-“This sandbox has five services making real HTTP requests. The gateway sends checkout to Orders, which checks the user and inventory before payment. Solid edges show calls we observed. Here are four normal orders and the slowest part of this sample.”
+## 1:05–1:25 · Review the proposal and click Approve experiment
 
-Read the measured gateway P95. With four orders the nearest-rank P95 is the maximum.
+“This test adds 320 milliseconds to each payment. It’s limited to four orders and seven seconds of workload. I’m approving just that experiment. If I need to interrupt it, Stop clears the fault.”
 
-## 0:40–1:05 · Start investigation and open the analyst trace
+## 1:25–1:55 · Show Findings and expand a request trace
 
-“Groq selected [read tool]. Here are its arguments and the result from the MCP server. The analyst proposed [two competing explanations]. ChaosPilot scores each candidate using estimated information gain, impact and uncertainty, then subtracts cost and risk. These scores are heuristics.”
+“Watch this request ID. It connects what the gateway saw to the payment call underneath it. In this run, P95 went from about 38 milliseconds to 335. All four orders still completed. The order service was willing to wait 900 milliseconds, so that delay passed straight through to the customer.”
 
-Show the top two scores. Only describe a change of plan if another selection actually occurred.
+## 1:55–2:20 · Show the configuration change and click Approve repair
 
-## 1:05–1:30 · Review and approve one experiment
+“The proposed fix is a much shorter deadline, 90 milliseconds. That needs a separate approval. Now ChaosPilot repeats the same delay with the new setting. Before we call this a success, I want to know two things. Did checkout finish, and did the customer get charged?”
 
-“The top test targets [service] with [fault]. The hypothesis predicts [expected effect]. My approval authorizes that one test, with four sequential orders and a seven-second workload cap. I can stop the investigation from here.”
+## 2:20–2:50 · Open Repair & verification and compare P95 with late_charges
 
-Approve on screen. While it runs, show the timeline. Don't press Stop during the main recording.
+“P95 fell to 113 milliseconds. That looks great until you see zero successful checkouts and four late charges. The order service stopped waiting, but the payment service kept working. That’s why the verdict is only partially improved. I wouldn’t ship this deadline change by itself.”
 
-## 1:30–1:55 · Inspect evidence
+## 2:50–3:00 · Show JSON and History, then face camera
 
-“[Metric] changed from [baseline] to [fault value]. This request ID ties together the gateway and downstream calls. The investigator concluded [finding]. The main uncertainty is [contradiction or limitation].”
+“I can share the report and reopen the evidence. That’s the question ChaosPilot helps me answer. Did the change actually make checkout safer?”
 
-If the graph requests more evidence, show which test it excluded and why. If timing is tight, switch to a previously completed real report and explicitly say so.
+### If the live run differs
 
-## 1:55–2:25 · Review the configuration diff
-
-“The resilience engineer recommends [policy] because [reason]. Here is the exact setting that changes. My second approval applies that configuration in this sandbox and authorizes one replay. The model can’t run shell commands or change production systems.”
-
-Show the changed fields and approve. Point to the replay tool in the timeline.
-
-## 2:25–2:50 · Compare replay and recovery
-
-“The same fault produced [before] before the change and [after] after it. The verifier returned [verdict]. The recovery probe [result]. I also check errors and late charges, because a faster response could still leave the customer worse off.”
-
-Select the objective metric in the chart. Show any negative outcome even if latency improved.
-
-## 2:50–3:00 · Return to face camera
-
-“I can reopen the report or export its evidence. The important part is that the recommendation has to pass a measured replay before I trust it.”
-
-**Fallback if AI is unavailable:** Show the public normal workload, then say “The hosted model is unavailable. I’ll explain a local measurement and distinguish it from live AI execution.” Use the README’s measured latency example. Do not present this fallback as a completed live investigation.
+- **Duplicate requests.** Compare duplicates and successful orders. In the verified replay, all four checkouts succeeded both times, but idempotency removed the extra charge.
+- **Payment outage.** Compare retries and recovery. The earlier breaker test cut retries from 20 to one while checkout remained unavailable.
+- **Provider delay or another test.** Show the actual retry or next proposal. If switching reports, say “I’ll open a completed run from this session to show the outcome.” A fresh browser cannot see another session’s history.
 
 # Interview preparation
 

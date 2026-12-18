@@ -8,19 +8,35 @@ Discover failures. Diagnose causes. Verify improvements.
 
 ## Production verification · 19 December 2026
 
-**Live Groq investigation completed on Railway.** The provider is Groq, serving openai/gpt-oss-120b. The smoke client used a new browser-style session, read SSE events, then sent separate approvals for the bounded experiment and the proposed policy. No fixture or model substitution was used. The public demo uses the server's key.
+### Final browser check
+
+A signed-out Chrome session opened the public Railway site and completed investigation `a7220755c788f644853b979e`. The browser clicked **Start Resilience Investigation**, **Approve experiment**, and **Approve repair**. The timeline updated over an HTTP 200 event stream. The browser downloaded the JSON report and reopened the completed run from History. Reviewers need no account or API key.
+
+Groq served `openai/gpt-oss-120b`. The run took **50.30 seconds** from start to sandbox reset, including approvals and retries. Six successful responses reported **10,003 tokens** in total. The analyst selected `list_experiments`. The investigator and engineer each selected `get_traces`. The other three calls produced a plan, diagnosis and repair. Two HTTP 400 responses and three HTTP 429 responses recovered within the retry budget. Token counts exclude any usage the provider did not report.
+
+| Measurement | Normal | 320 ms payment delay | Same delay with 90 ms deadline |
+|---|---:|---:|---:|
+| Gateway P95 | 38.48 ms | 335.13 ms | 113.19 ms |
+| Successful orders | 4/4 | 4/4 | 0/4 |
+| Late synthetic charges | 0 | 0 | 4 |
+
+**Partially improved.** Shortening the order timeout from 900 to 90 ms reduced waiting time. Every replayed checkout timed out, and all four payments still completed. The normal recovery probe took 16.7 ms. This policy alone would be unsafe to ship. Each phase contains just four sequential orders, so P95 is the maximum observed latency. Provider throttling can extend the demo, and a new investigation may choose a different fault.
+
+### Earlier production checks
+
+The following measurements were collected separately using an HTTP client with live Groq and explicit API approvals.
 
 | Production check | Observed result |
 |---|---|
 | Health and discovery | HTTP 200 and five services. Four normal orders completed. |
 | Live tool selection | The analyst selected inspect_configuration. The investigator and engineer selected get_traces. Three further structured calls submitted Plan, Diagnosis and Repair. |
-| Selection | Latency scored 1.55, HTTP errors 1.50 and duplicates 1.20. The latency run completed in 35.98 s with automated approval clicks. |
+| Selection | Latency scored 1.55, HTTP errors 1.50 and duplicates 1.20. The latency run completed in 35.98 s with automated API approvals. |
 | Streaming and observability | 24 SSE snapshots. Six successful model calls reported 8,839 total tokens. One HTTP 400 and two 429s were recorded and recovered. |
 | PostgreSQL | The service used the Railway PostgreSQL connection. After deployment a completed investigation's full state and all 35 events matched the saved report. |
 | Cancellation | An independent session could not approve. A reused approval returned 409. Stop during active HTTP 500 injection returned Cancelled with no remaining fault. Four subsequent normal preview orders succeeded. |
 | Deployment | The application was deployed from GitHub main. Push-triggered deployment is tracked separately from manual releases. |
 
-### Latest production run · e036fba
+### Earlier duplicate-order investigation · e036fba
 
 Groq ranked duplicate checkout (1.40) above latency (1.35). The analyst called list_experiments, the investigator called get_traces, and the engineer called inspect_configuration. The engineer selected idempotency. Replay eliminated the duplicate charge (1 → 0), with four of four successful orders in each phase. Gateway P95 was 14.84 ms at baseline, 20.21 ms during duplication and 18.43 ms after repair. Recovery took 6.91 ms. The verifier returned **Improved**. The run streamed 18 updates over 38.48 seconds. Six successful responses reported 9,292 tokens. Two HTTP 400 and two HTTP 429 responses recovered within the call budget.
 
@@ -153,16 +169,7 @@ The local production image built successfully. Both Compose services passed heal
 
 ### Three-minute demo script
 
-Use a live configured deployment. Wait for evidence before describing a result.
-
-| Time | Show and say |
-|---|---|
-| 0:00–0:30 | Sample normal traffic and select Payment. “The dotted connections come from service declarations. Solid connections came from actual checkout requests.” |
-| 0:30–1:00 | Start an investigation. Open the analyst call and candidate list. “The model estimates impact and information gain. The graph penalizes cost and risk and excludes completed tests.” |
-| 1:00–1:30 | Read the chosen fault and limits. Approve it. “This permission applies once to this experiment in my sandbox.” |
-| 1:30–2:00 | Open a finding and its request IDs. Compare baseline and fault measurements. If another experiment is proposed, explain which uncertainty remains and review its separate approval. |
-| 2:00–2:35 | Inspect the policy diff and approve it if justified. “The verifier replays the same workload and probes normal recovery. Faster errors can still leave a payment side effect.” |
-| 2:35–3:00 | Read the actual verdict and supporting numbers. Show the trace, export JSON and reopen the report in History. If evidence is insufficient, show why the graph stopped. |
+[Open the timed face-cam script and alternate scenario notes](DEMO.md).
 
 ### Five code sections to explain
 
