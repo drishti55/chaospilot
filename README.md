@@ -4,6 +4,22 @@
 
 Discover failures. Diagnose causes. Verify improvements.
 
+[Three-minute face-cam script and interview guide](DEMO.md)
+
+## Production verification · 19 December 2026
+
+**Partial verification.** The public site serves checkout previews. The latest production check returned HTTP 503 when starting an investigation. The web service reported no configured model key. No live Groq investigation, token count, AI diagnosis or repair verdict is claimed.
+
+| Production check | Observed result |
+|---|---|
+| Health and discovery | HTTP 200 and five services |
+| Normal workload | Four of four orders succeeded |
+| PostgreSQL | The web service connection matched the Railway PostgreSQL service. A persistent volume was attached and the SQL-backed history endpoint returned HTTP 200. Report survival across a restart remains untested. |
+| Streaming and cancellation | Previously tested locally. Production could not start a run. |
+| Source and automatic deployments | The service used GitHub main at 3eb7dc4. The later d0bcabc push did not deploy. Railway reported zero production triggers and denied trigger creation for lack of a linked contributor. |
+
+The assignment checklist below separates local test results from production evidence.
+
 A checkout can return quickly and still charge the customer after a timeout. ChaosPilot measures both gateway outcomes and synthetic payment side effects, then replays an approved fault to test a proposed policy.
 
 ![Local dashboard with a measured normal workload](overview.png)
@@ -102,7 +118,7 @@ The local production image built successfully. Both Compose services passed heal
 
 | Nebula9 requirement | Evidence and remaining check |
 |---|---|
-| A · Model-selected tools | The model chooses a read operation per role. Live Groq execution is pending. |
+| A · Model-selected tools | Each role is configured to request a model-selected read operation. Live Groq execution is blocked before the first call. |
 | B · MCP | Real SDK client and server exchanged calls. Unauthorized execution, repair and replay failed. |
 | C · Orchestration | LangGraph interrupted and resumed for each approval. In a test, 20 retries triggered a scripted request for more evidence. The graph excluded the outage and selected duplicate checkout next. Live adaptation remains unverified. |
 | D · Structured output | Pydantic validates hypotheses, decisions, measurements and policies. Invalid policies fail closed. |
@@ -113,7 +129,7 @@ The local production image built successfully. Both Compose services passed heal
 | I · Transparency | Timeline exposes decisions and measured traces. JSON download worked in Chrome. |
 | J · Approval | Separate gates, rejection, stale token prevention and session isolation passed local tests. |
 | K · Usability | Chrome visited all nine populated pages at 1366 and 360 px with test decisions. All nine empty views passed against Docker at 390 px. |
-| Public deployment | railway.toml selects the Dockerfile, one replica and /health. Railway deployed GitHub main with PostgreSQL. Full cloud-model execution remains to be verified. |
+| Public deployment | railway.toml selects the Dockerfile, one replica and /health. Public app and database online. Automated deployment and a live investigation remain unverified. |
 
 ### Three-minute demo script
 
