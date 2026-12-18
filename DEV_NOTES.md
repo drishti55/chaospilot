@@ -13,3 +13,7 @@ The generated metrics view read s.history.length before the first investigation 
 The initial agent sent MCP results as a new human message. I changed the adapter to preserve the assistant tool call and return a ToolMessage with its call ID. The Groq request disables parallel calls because the decision loop accepts one call per step. The graph tests use scripted decisions, so a live provider check is still needed.
 
 I also changed rate limiting to check all applicable quotas before incrementing any counter. Previously a rejected session could use up another visitor's shared budget.
+
+## Railway deployment
+
+Railway deployed the GitHub main branch with a PostgreSQL service and secure cookies. A fresh public HTTP session fetched the production JavaScript, discovered all five services, read its empty history and completed four synthetic orders. The preview uses no model calls. This check does not establish live Groq execution.
