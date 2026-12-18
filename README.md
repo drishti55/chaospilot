@@ -1,5 +1,7 @@
 # ChaosPilot
 
+[Open the Railway demo](https://chaospilot-production-b97cffab.up.railway.app) · [Public repository](https://github.com/drishti55/chaospilot)
+
 Discover failures. Diagnose causes. Verify improvements.
 
 A checkout can return quickly and still charge the customer after a timeout. ChaosPilot measures both gateway outcomes and synthetic payment side effects, then replays an approved fault to test a proposed policy.
@@ -78,7 +80,7 @@ railway up --service chaospilot
 
 Name the web service chaospilot. Before deployment set DATABASE_URL from the PostgreSQL service's private connection string, MODEL_KEY from the provider, and SECURE_COOKIE=1. Keep one replica, set the health path to /health and generate an HTTPS domain. Serve both UI and API at that origin. No cross-origin access is needed. Keep streaming unbuffered and configure an appropriate proxy timeout. Set a provider spending cap and verify forwarded client IP handling before sharing.
 
-Check `curl -fsS "$PUBLIC_URL/health"` and open a fresh browser. Verify discovery, streaming, approvals, replay and JSON download. This workspace has no verified public deployment. The production image and PostgreSQL have passed local checks. Reviewers use the server's model key. Never place it in a Vite variable or commit .env. See [Railway deployment configuration](https://docs.railway.com/config-as-code/reference) and [Groq API fields](https://console.groq.com/docs/api-reference).
+Check `curl -fsS "$PUBLIC_URL/health"` and open a fresh browser. Verify discovery, streaming, approvals, replay and JSON download. The hosted application passed health, browser asset, discovery, session history and normal workload checks. The first public preview completed four orders with an 11.14 ms P95. The production image and PostgreSQL have passed local checks. Reviewers use the server's model key. Never place it in a Vite variable or commit .env. See [Railway deployment configuration](https://docs.railway.com/config-as-code/reference) and [Groq API fields](https://console.groq.com/docs/api-reference).
 
 ## Verification and interview guide
 
@@ -111,7 +113,7 @@ The local production image built successfully. Both Compose services passed heal
 | I · Transparency | Timeline exposes decisions and measured traces. JSON download worked in Chrome. |
 | J · Approval | Separate gates, rejection, stale token prevention and session isolation passed local tests. |
 | K · Usability | Chrome visited all nine populated pages at 1366 and 360 px with test decisions. All nine empty views passed against Docker at 390 px. |
-| Public deployment | railway.toml selects the Dockerfile, one replica and /health. Public hosting, GitHub publication and a fresh-browser live smoke test remain pending. |
+| Public deployment | railway.toml selects the Dockerfile, one replica and /health. Railway deployed GitHub main with PostgreSQL. Full cloud-model execution remains to be verified. |
 
 ### Three-minute demo script
 
