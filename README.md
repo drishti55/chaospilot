@@ -20,7 +20,13 @@ Discover failures. Diagnose causes. Verify improvements.
 | Cancellation | An independent session could not approve. A reused approval returned 409. Stop during active HTTP 500 injection returned Cancelled with no remaining fault. Four subsequent normal preview orders succeeded. |
 | Deployment | The application was deployed from GitHub main. Push-triggered deployment is tracked separately from manual releases. |
 
-### What the live verifier measured
+### Latest production run · e036fba
+
+Groq ranked duplicate checkout (1.40) above latency (1.35). The analyst called list_experiments, the investigator called get_traces, and the engineer called inspect_configuration. The engineer selected idempotency. Replay eliminated the duplicate charge (1 → 0), with four of four successful orders in each phase. Gateway P95 was 14.84 ms at baseline, 20.21 ms during duplication and 18.43 ms after repair. Recovery took 6.91 ms. The verifier returned **Improved**. The run streamed 18 updates over 38.48 seconds. Six successful responses reported 9,292 tokens. Two HTTP 400 and two HTTP 429 responses recovered within the call budget.
+
+**Adaptive follow-up check.** Separately, I resumed the graph locally at the observation boundary with real production HTTP 500 traces, excluding the earlier model conclusions. All four orders had failed despite 20 retries. The live Groq investigator requested traces. The graph flagged an evidence gap, the analyst inspected available tests and selected intermittent payment failures to learn whether retries ever rescue orders. The graph paused for approval. This was a live-model replay of recorded evidence, not a second fault within the hosted duplicate run.
+
+### Earlier production latency run
 
 | Gateway metric | Normal | Payment delay | Same delay after deadline change |
 |---|---:|---:|---:|
@@ -134,7 +140,7 @@ The local production image built successfully. Both Compose services passed heal
 |---|---|
 | A · Model-selected tools | Three live Groq roles selected MCP reads and returned typed decisions. |
 | B · MCP | Real SDK client and server exchanged calls. Unauthorized execution, repair and replay failed. |
-| C · Orchestration | LangGraph interrupted and resumed for each approval. In a test, 20 retries triggered a scripted request for more evidence. The graph excluded the outage and selected duplicate checkout next. Live adaptation remains unverified. |
+| C · Orchestration | LangGraph interrupted and resumed for each approval. In a test, 20 retries triggered a scripted request for more evidence. The graph excluded the outage and selected duplicate checkout next. Live Groq also selected intermittent failure after the recorded production outage, as detailed above. |
 | D · Structured output | Pydantic validates hypotheses, decisions, measurements and policies. Invalid policies fail closed. |
 | E · Observability | Run IDs link MCP arguments, results, failures and timings. The model adapter logs latency and usage metadata when returned. The production run above captured provider token counts, call durations, errors and retries. |
 | F · Guardrails | An instruction-like service argument failed validation. Authorization grants, allowlists and resource limits remain enforced outside prompts. Model resistance to adversarial text has not been evaluated live. |

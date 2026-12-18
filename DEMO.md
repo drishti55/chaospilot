@@ -4,6 +4,8 @@ Keep your camera in the top-right corner, clear of the approval controls. Open O
 
 **Before recording:** confirm Settings shows a configured model, the public investigation reaches both approvals, and the report reopens from History. If any check fails, use the fallback below. Replace bracketed prompts with what you actually see.
 
+**Suggested face-cam example.** “All four checkouts succeeded both times, but the first run charged one order twice. Idempotency removed the extra charge. If I had monitored only HTTP success, I would have missed the bug.” Use this only with the duplicate scenario.
+
 **Rehearsal example from production.** If showing the recorded latency result, say “The fault raised P95 from 23 to 336 milliseconds. A shorter deadline got it down to 108, but every checkout timed out and four payments still went through. I would not ship that change alone.” If your live run differs, read its actual results instead. The observed outage run reduced retries from 20 to 1 without restoring checkout availability.
 
 ## 0:00–0:20 · Face camera, then share Overview
