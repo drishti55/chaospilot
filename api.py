@@ -1,0 +1,300 @@
+import asyncio, os, json, secrets, time
+from contextlib import asynccontextmanager
+from dotenv import load_dotenv
+from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.responses import StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from sqlalchemy import (
+    create_engine,
+    Column,
+    String,
+    JSON,
+    Table,
+    MetaData,
+    select,
+    update,
+)
+from engine import Run, Schema
+from lab import cluster, discover, metrics, links
+
+load_dotenv()
+db = create_engine(
+    os.getenv("DATABASE_URL", "sqlite:///pilot.db").replace(
+        "postgresql://", "postgresql+psycopg://"
+    ),
+    pool_pre_ping=True,
+)
+meta = MetaData()
+runs = Table(
+    "investigations",
+    meta,
+    Column("id", String, primary_key=True),
+    Column("owner", String, index=True),
+    Column("created", String),
+    Column("status", String),
+    Column("report", JSON),
+)
+active = {}
+limits = {}
+
+
+@asynccontextmanager
+async def lifespan(app):
+    meta.create_all(db)
+    with db.begin() as c:
+        c.execute(
+            update(runs).where(runs.c.status == "Running").values(status="Interrupted")
+        )
+    async with cluster():
+        yield
+        tasks = [r.task for r in active.values()]
+        for t in tasks:
+            t.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
+app = FastAPI(lifespan=lifespan)
+
+
+class Report(Schema):
+    id: str
+    state: dict
+    events: list[dict]
+    pending: dict | None
+    live: dict
+
+
+class Created(Schema):
+    id: str
+
+
+class Summary(Created):
+    created: str
+    status: str
+
+
+def snapshot(r):
+    return dict(
+        id=r.id,
+        state=r.state,
+        events=r.events,
+        pending=r.pending,
+        live=dict(
+            fault=r.lab.fault,
+            config=r.lab.config,
+            services={n: metrics(r.lab.rows, n) for n in links},
+        ),
+    )
+
+
+def save(r):
+    with db.begin() as c:
+        c.execute(
+            update(runs)
+            .where(runs.c.id == r.id)
+            .values(status=r.state["status"], report=snapshot(r))
+        )
+
+
+@app.middleware("http")
+async def session(req: Request, next):
+    if req.method == "POST" and req.headers.get("x-pilot") != "1":
+        return Response(status_code=403)
+    key = req.cookies.get("pilot")
+    req.state.owner = key or secrets.token_hex(32)
+    resp = await next(req)
+    if not key and req.url.path in ("/", "/api/system"):
+        resp.set_cookie(
+            "pilot",
+            req.state.owner,
+            httponly=True,
+            samesite="strict",
+            secure=os.getenv("SECURE_COOKIE") == "1",
+            max_age=2592000,
+        )
+    return resp
+
+
+@app.get("/health")
+async def health() -> dict:
+    return {"ok": True}
+
+
+@app.get("/api/system")
+async def system() -> dict:
+    return dict(
+        services=await discover(),
+        configured=bool((os.getenv("MODEL_KEY") or os.getenv("GROQ_API_KEY"))),
+        model=os.getenv("MODEL", "llama-3.3-70b-versatile"),
+    )
+
+
+@app.get("/api/runs", response_model=list[Summary])
+async def history(req: Request) -> list[dict]:
+    with db.connect() as c:
+        return [
+            dict(x)
+            for x in c.execute(
+                select(runs.c.id, runs.c.status, runs.c.created)
+                .where(runs.c.owner == req.state.owner)
+                .order_by(runs.c.created.desc())
+                .limit(50)
+            ).mappings()
+        ]
+
+
+@app.post("/api/runs", response_model=Created)
+async def start(req: Request) -> dict:
+    if not (os.getenv("MODEL_KEY") or os.getenv("GROQ_API_KEY")):
+        raise HTTPException(
+            503, "Set MODEL_KEY in .env and restart to enable cloud investigations."
+        )
+    owner = req.state.owner
+    if not req.cookies.get("pilot"):
+        raise HTTPException(403, "Load the dashboard first")
+    if len(active) >= 3 or any(r.owner == owner for r in active.values()):
+        raise HTTPException(
+            409, "Sandbox busy. Finish the active run or retry shortly."
+        )
+    hour = int(time.time() / 3600)
+    if hour not in limits:
+        limits.clear()
+        limits[hour] = {}
+    counts = limits[hour]
+    buckets = [("all", 30), ("ip:" + req.client.host, 8), ("session:" + owner, 6)]
+    for key, cap in buckets:
+        if counts.get(key, 0) >= cap:
+            raise HTTPException(429, "Hourly limit reached")
+    for key, _ in buckets:
+        counts[key] = counts.get(key, 0) + 1
+    id = secrets.token_hex(12)
+    r = Run(id, save)
+    r.owner = owner
+    with db.begin() as c:
+        c.execute(
+            runs.insert().values(
+                id=id,
+                owner=owner,
+                created=time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime()),
+                status="Running",
+                report=snapshot(r),
+            )
+        )
+    active[id] = r
+    r.task = asyncio.create_task(r.run())
+    r.task.add_done_callback(lambda _: active.pop(id, None))
+    return {"id": id}
+
+
+def read(req, id):
+    if id in active and active[id].owner == req.state.owner:
+        return snapshot(active[id])
+    with db.connect() as c:
+        row = c.execute(
+            select(runs.c.report, runs.c.status).where(
+                runs.c.id == id, runs.c.owner == req.state.owner
+            )
+        ).first()
+    if not row:
+        raise HTTPException(404)
+    data, status = row
+    if status == "Interrupted":
+        data["pending"] = None
+        data["state"]["status"] = status
+    return data
+
+
+@app.get("/api/runs/{id}", response_model=Report)
+async def report(req: Request, id: str) -> dict:
+    return read(req, id)
+
+
+@app.get("/api/runs/{id}/events")
+async def events(req: Request, id: str):
+    read(req, id)
+
+    async def stream():
+        last = None
+        while True:
+            data = json.dumps(read(req, id))
+            if data != last:
+                yield "data: " + data + "\n\n"
+            else:
+                yield ": alive\n\n"
+            if id not in active:
+                return
+            last = data
+            await asyncio.sleep(0.35)
+
+    return StreamingResponse(
+        stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+class Decision(Schema):
+    token: str
+    approve: bool
+
+
+@app.post("/api/runs/{id}/decision")
+async def decision(req: Request, id: str, d: Decision) -> dict:
+    read(req, id)
+    r = active.get(id)
+    if not r or not r.pending or r.pending["token"] != d.token:
+        raise HTTPException(409, "Approval expired")
+    r.pending = None
+    r.event("Human decision", **d.model_dump())
+    r.answer.put_nowait(d.approve)
+    return {"accepted": True}
+
+
+@app.post("/api/runs/{id}/stop")
+async def stop(req: Request, id: str) -> dict:
+    read(req, id)
+    if id in active:
+        t = active[id].task
+        t.cancel()
+        await asyncio.gather(t, return_exceptions=True)
+    return read(req, id)
+
+
+preview_lock = asyncio.Lock()
+preview_cache = {}
+
+
+@app.get("/api/preview")
+async def preview() -> dict:
+    from lab import Lab, labs
+
+    async with preview_lock:
+        if time.time() - preview_cache.get("time", 0) > 10:
+            l = Lab()
+            try:
+                preview_cache.update(time=time.time(), metrics=await l.run())
+            finally:
+                labs.pop(l.key, None)
+        return preview_cache
+
+
+@app.get("/api/runs/{id}/experiments/{experiment}")
+async def experiment_detail(req: Request, id: str, experiment: str) -> dict:
+    for h in read(req, id)["state"]["history"]:
+        if h["id"] == experiment:
+            return h
+    raise HTTPException(404)
+
+
+@app.get("/api/runs/{id}/findings")
+async def findings(req: Request, id: str) -> list[dict]:
+    return [h["finding"] for h in read(req, id)["state"]["history"] if "finding" in h]
+
+
+@app.get("/api/runs/{id}/verification")
+async def verification(req: Request, id: str) -> dict:
+    return read(req, id)["state"].get("verification", {})
+
+
+if os.path.isdir("dist"):
+    app.mount("/", StaticFiles(directory="dist", html=True))
