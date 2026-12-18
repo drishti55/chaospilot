@@ -267,6 +267,17 @@ class Run:
         return data
 
     async def ask(self, role, instruction, schema):
+        state = compact(self.state)
+        if schema is Repair:
+            # The engineer only needs the tested fault, diagnosis and measurements.
+            state = dict(
+                diagnosis=state["diagnosis"],
+                fault=state["experiment"]["fault"],
+                metrics=state["history"][-1]["metrics"],
+            )
+        else:
+            state.pop("experiment", None)
+            state.pop("diagnosis", None)
         messages = [
             (
                 "system",
@@ -278,7 +289,7 @@ class Run:
             (
                 "human",
                 json.dumps(
-                    dict(state=compact(self.state), library=library, policies=configs),
+                    dict(state=state, library=library, policies=configs),
                     separators=(",", ":"),
                 ),
             ),
@@ -301,7 +312,7 @@ class Run:
         ]
         for stage in range(2):
             options = reads if not stage else [schema]
-            for attempt in range(2):
+            for attempt in range(3):
                 self.calls += 1
                 if self.calls > 20:
                     raise RuntimeError("Model budget exhausted")
@@ -313,7 +324,7 @@ class Run:
                     self.event(
                         role,
                         usage=response.usage_metadata,
-                        model=os.getenv("MODEL", "llama-3.3-70b-versatile"),
+                        model=os.getenv("MODEL", "openai/gpt-oss-120b"),
                         call_number=self.calls,
                         ms=int((now() - t) * 1000),
                         tools=response.tool_calls,
@@ -351,7 +362,23 @@ class Run:
                         status_code=getattr(e, "status_code", None),
                         ms=int((now() - t) * 1000),
                     )
-                    if attempt or getattr(e, "status_code", None) in (401, 403):
+                    status = getattr(e, "status_code", None)
+                    if status == 429 and attempt < 2:
+                        headers = getattr(getattr(e, "response", None), "headers", {})
+                        try:
+                            delay = float(headers.get("retry-after", 35)) + 2
+                        except ValueError:
+                            delay = 37
+                        if delay > 90:
+                            raise
+                        delay = max(10, delay)
+                        self.event(
+                            "Provider rate limit · retrying in %d seconds" % delay,
+                            role=role,
+                        )
+                        await asyncio.sleep(delay)
+                        continue
+                    if attempt or status in (401, 403, 404):
                         raise
                     messages.append(
                         (
@@ -359,8 +386,6 @@ class Run:
                             "Return exactly one valid tool call. Match the provided argument types and constraints.",
                         )
                     )
-                    if getattr(e, "status_code", None) == 429:
-                        await asyncio.sleep(3)
 
     def graph(self):
         g = StateGraph(State)
@@ -573,7 +598,7 @@ class Run:
             ):
                 self.client = client
                 self.model = model or ChatOpenAI(
-                    model=os.getenv("MODEL", "llama-3.3-70b-versatile"),
+                    model=os.getenv("MODEL", "openai/gpt-oss-120b"),
                     api_key=os.getenv("MODEL_KEY") or os.environ["GROQ_API_KEY"],
                     base_url=os.getenv("MODEL_URL", "https://api.groq.com/openai/v1"),
                     temperature=0,

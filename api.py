@@ -125,7 +125,7 @@ async def system() -> dict:
     return dict(
         services=await discover(),
         configured=bool((os.getenv("MODEL_KEY") or os.getenv("GROQ_API_KEY"))),
-        model=os.getenv("MODEL", "llama-3.3-70b-versatile"),
+        model=os.getenv("MODEL", "openai/gpt-oss-120b"),
     )
 
 

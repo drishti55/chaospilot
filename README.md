@@ -42,7 +42,7 @@ Open http://127.0.0.1:8090 and choose **Sample normal traffic**. This runs four 
 | Variable | Use |
 |---|---|
 | MODEL_KEY | Server-side Groq key. GROQ_API_KEY is accepted as a fallback. |
-| MODEL_URL, MODEL | Default Groq OpenAI-compatible endpoint and llama-3.3-70b-versatile. Alternative endpoints need required function calls and parallel_tool_calls=false. |
+| MODEL_URL, MODEL | Default Groq OpenAI-compatible endpoint and openai/gpt-oss-120b. Alternative endpoints need required function calls and parallel_tool_calls=false. |
 | DATABASE_URL | Defaults to SQLite. Use postgresql+psycopg:// with a managed database for deployment. |
 | POSTGRES_PASSWORD | URL-safe local Compose password |
 | SECURE_COOKIE | 1 on public HTTPS, 0 locally |
