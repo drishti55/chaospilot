@@ -284,7 +284,7 @@ class Run:
     async def ask(self, role, instruction, schema):
         state = compact(self.state)
         if schema is Repair:
-            # The engineer only needs the tested fault, diagnosis and measurements.
+            # Keep repair context small enough for hosted inference.
             state = dict(
                 diagnosis=state["diagnosis"],
                 fault=state["experiment"]["fault"],
@@ -304,7 +304,12 @@ class Run:
             (
                 "human",
                 json.dumps(
-                    dict(state=state, library=library, policies=configs),
+                    dict(
+                        state=state,
+                        library=library,
+                        current_order_config=self.lab.config,
+                        available_changes=configs,
+                    ),
                     separators=(",", ":"),
                 ),
             ),
@@ -531,7 +536,7 @@ class Run:
         async def engineer(s):
             r = await self.ask(
                 "Resilience engineer",
-                "Choose one read tool then select one available policy matching the latest evidence. Explain tradeoffs.",
+                "Choose one read tool then select one available policy matching the latest evidence. Compare current_order_config with the proposed change. Explain tradeoffs including any late charges. No proposed change is active yet.",
                 Repair,
             )
             return dict(

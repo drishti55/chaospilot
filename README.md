@@ -8,15 +8,29 @@ Discover failures. Diagnose causes. Verify improvements.
 
 ## Production verification · 19 December 2026
 
-**Partial verification.** The public site serves checkout previews. The latest production check returned HTTP 503 when starting an investigation. The web service reported no configured model key. No live Groq investigation, token count, AI diagnosis or repair verdict is claimed.
+**Live Groq investigation completed on Railway.** The provider is Groq, serving openai/gpt-oss-120b. The smoke client used a new browser-style session, read SSE events, then sent separate approvals for the bounded experiment and the proposed policy. No fixture or model substitution was used. The public demo uses the server's key.
 
 | Production check | Observed result |
 |---|---|
-| Health and discovery | HTTP 200 and five services |
-| Normal workload | Four of four orders succeeded |
-| PostgreSQL | The web service connection matched the Railway PostgreSQL service. A persistent volume was attached and the SQL-backed history endpoint returned HTTP 200. Report survival across a restart remains untested. |
-| Streaming and cancellation | Previously tested locally. Production could not start a run. |
-| Source and automatic deployments | The service used GitHub main at 3eb7dc4. The later d0bcabc push did not deploy. Railway reported zero production triggers and denied trigger creation for lack of a linked contributor. |
+| Health and discovery | HTTP 200 and five services. Four normal orders completed. |
+| Live tool selection | The analyst selected inspect_configuration. The investigator and engineer selected get_traces. Three further structured calls submitted Plan, Diagnosis and Repair. |
+| Selection | Latency scored 1.55, HTTP errors 1.50 and duplicates 1.20. The latency run completed in 35.98 s with automated approval clicks. |
+| Streaming and observability | 24 SSE snapshots. Six successful model calls reported 8,839 total tokens. One HTTP 400 and two 429s were recorded and recovered. |
+| PostgreSQL | The service used the Railway PostgreSQL connection. After deployment a completed investigation's full state and all 35 events matched the saved report. |
+| Cancellation | An independent session could not approve. A reused approval returned 409. Stop during active HTTP 500 injection returned Cancelled with no remaining fault. Four subsequent normal preview orders succeeded. |
+| Deployment | The application was deployed from GitHub main. Push-triggered deployment is tracked separately from manual releases. |
+
+### What the live verifier measured
+
+| Gateway metric | Normal | Payment delay | Same delay after deadline change |
+|---|---:|---:|---:|
+| P95 latency | 23.05 ms | 336.09 ms | 107.73 ms |
+| Successful orders | 4/4 | 4/4 | 0/4 |
+| Late charges | 0 | 0 | 4 |
+
+**Partially improved.** The 320 ms payment delay originally fit inside the 900 ms timeout. The 90 ms policy shortened waits but left four late charges. The generated recommendation confused the proposed deadline with the starting value. The measured configuration diff is authoritative. The agent input now explicitly separates the current settings from proposed changes.
+
+A separate HTTP 500 experiment cut retries from 20 to 1 with a circuit breaker. All four orders still failed under sustained outage and recovery took 586.12 ms. The verdict applies to retry amplification only. The original text misplaced the injection at Order. Per-service response counts and explicit injection targets were subsequently added to the investigator input.
 
 The assignment checklist below separates local test results from production evidence.
 
@@ -100,7 +114,7 @@ Check `curl -fsS "$PUBLIC_URL/health"` and open a fresh browser. Verify discover
 
 ## Verification and interview guide
 
-Run `.venv/bin/python -m pytest -q` and `npm run build`. Tests bind loopback sockets. Scripted model outputs exist only in tests. Live Groq credentials are still needed to evaluate model quality and provider compatibility.
+Run `.venv/bin/python -m pytest -q` and `npm run build`. Tests bind loopback sockets. Scripted model outputs exist only in tests. Live runs require Groq credentials on the server.
 
 | Local measurement | Before | After | Outcome |
 |---|---:|---:|---|
@@ -118,18 +132,18 @@ The local production image built successfully. Both Compose services passed heal
 
 | Nebula9 requirement | Evidence and remaining check |
 |---|---|
-| A · Model-selected tools | Each role is configured to request a model-selected read operation. Live Groq execution is blocked before the first call. |
+| A · Model-selected tools | Three live Groq roles selected MCP reads and returned typed decisions. |
 | B · MCP | Real SDK client and server exchanged calls. Unauthorized execution, repair and replay failed. |
 | C · Orchestration | LangGraph interrupted and resumed for each approval. In a test, 20 retries triggered a scripted request for more evidence. The graph excluded the outage and selected duplicate checkout next. Live adaptation remains unverified. |
 | D · Structured output | Pydantic validates hypotheses, decisions, measurements and policies. Invalid policies fail closed. |
-| E · Observability | Run IDs link MCP arguments, results, failures and timings. The model adapter logs latency and usage metadata when returned. Live provider token counts remain unverified. |
+| E · Observability | Run IDs link MCP arguments, results, failures and timings. The model adapter logs latency and usage metadata when returned. The production run above captured provider token counts, call durations, errors and retries. |
 | F · Guardrails | An instruction-like service argument failed validation. Authorization grants, allowlists and resource limits remain enforced outside prompts. Model resistance to adversarial text has not been evaluated live. |
 | G · Frontend | React, TypeScript, Tailwind, React Flow, Recharts and Lucide passed the production build. |
-| H · Streaming and cancellation | Browser test reached approvals via SSE. Stop cleared active work. API tests cover mid-experiment cleanup. |
+| H · Streaming and cancellation | Public SSE delivered both gates. A separate production stop cleared an active fault. |
 | I · Transparency | Timeline exposes decisions and measured traces. JSON download worked in Chrome. |
-| J · Approval | Separate gates, rejection, stale token prevention and session isolation passed local tests. |
+| J · Approval | Live experiment and repair gates, isolation and stale-token rejection passed. Explicit rejection was checked locally. |
 | K · Usability | Chrome visited all nine populated pages at 1366 and 360 px with test decisions. All nine empty views passed against Docker at 390 px. |
-| Public deployment | railway.toml selects the Dockerfile, one replica and /health. Public app and database online. Automated deployment and a live investigation remain unverified. |
+| Public deployment | railway.toml selects the Dockerfile, one replica and /health. Public app, PostgreSQL report persistence and live replay verified. Automatic deployment remains pending. |
 
 ### Three-minute demo script
 

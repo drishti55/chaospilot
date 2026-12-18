@@ -4,6 +4,8 @@ Keep your camera in the top-right corner, clear of the approval controls. Open O
 
 **Before recording:** confirm Settings shows a configured model, the public investigation reaches both approvals, and the report reopens from History. If any check fails, use the fallback below. Replace bracketed prompts with what you actually see.
 
+**Rehearsal example from production.** If showing the recorded latency result, say “The fault raised P95 from 23 to 336 milliseconds. A shorter deadline got it down to 108, but every checkout timed out and four payments still went through. I would not ship that change alone.” If your live run differs, read its actual results instead. The observed outage run reduced retries from 20 to 1 without restoring checkout availability.
+
 ## 0:00–0:20 · Face camera, then share Overview
 
 “Hi, I’m Drishti. I built ChaosPilot to answer a question about checkout failures. If a payment service slows down, can we protect the order service without creating another problem, like charging a customer after their order fails?”
