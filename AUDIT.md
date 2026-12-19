@@ -45,3 +45,20 @@ Three demo roles share one model. test_app.py contains scripted graph and HTTP c
 - npm run build passed with a large-bundle warning. Existing permission, schema and web isolation tests passed. Chrome recovered from simulated 503 failures on workspace loading and demo startup. At 390 px the landing page had no horizontal overflow. No browser errors were observed in the completed local workflows.
 - The recorded MongoDB evidence is linked separately from active experiments. The two supplied evaluation applications are AI-assisted test apps, separate from the independent upstream project. No improvement is claimed from an injected fault alone.
 - The timed recording guide in DEMO.md includes live steps, code, trade-offs and a correction. The required face-cam recording and accessible video link still need human completion.
+
+## Release checks · 19 December 2026
+
+Application source 742f041, Railway deployment 3e957de9-d6f7-4d43-9a10-1d0cb365203c. The downloaded connector archive matched all 15 corresponding tracked files byte-for-byte. GitHub returned the expected public commit and HTTP 200 for the README, script, audit and case-study results.
+
+Signed-out Chrome completed duplicate-request investigation cc8710482a18d0f21bc949c0 with the hosted model key. It received 18 SSE messages and eight MCP results. Six successful Groq responses reported 8,195 tokens. Their individual durations were 448, 1,312, 545, 756, 558 and 503 ms. The analyst selected get_history, and the other two roles selected get_traces. The idempotency replay verdict was Improved. Both decision POSTs returned 200 and both ordered replays returned 409. An earlier test sent its duplicate before confirming the first response and was inconclusive. A separate cancellation returned Cancelled with neither a pending decision nor a live fault. These reports are browser-session scoped. Reviewers can perform a fresh run, which may choose another fault.
+
+### Supplied evaluation apps
+
+ParcelFlow and DeskOps are purpose-built AI-assisted evaluation applications. Their source and credentials remained outside this repository. Separate Compose projects used staging overrides to route only the internal carrier or SLA call through a dedicated relay. Ingress was direct. No shipment or ticket writes were issued. Five normal GETs per app set an illustrative budget of four times the largest sample, rounded up to the next 10 ms. This is a small-sample exercise, not an SLA. Separate approvals authorized one 350 ms new-connection delay each. Runs were staggered for approval and provider limits.
+
+| Local project and route | Five normal samples (ms) | Budget | Baseline / fault / recovery (ms) | Result |
+|---|---|---:|---|---|
+| pilotparcelflow · GET /api/track/PF-1048 · web to carrier | 6.62, 3.83, 3.58, 3.44, 4.06 | 30 ms | 14.40 / 361.10 / 7.22 | 200, PF-1048 and Northline throughout |
+| pilotdeskops · GET /api/tickets/1 · web to sla | 3.97, 2.03, 1.94, 1.75, 1.61 | 20 ms | 3.72 / 362.45 / 3.77 | 200, ticket 1 and Incident response throughout |
+
+Each connector graph made two successful Groq calls and four real MCP calls. Both received Criteria violated for latency only. A predicted HTTP failure did not occur. Suggested timeout increases were unsupported by these observations. The supplied runtime uses a 1.2 s upstream fetch timeout. A 20 or 30 ms probe budget is a scoring threshold, not the application's timeout. No repair was applied or verified. Each report was uploaded with its own token to a separate local application and reopened in Chrome. They do not appear in other visitors' workspaces.
