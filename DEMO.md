@@ -2,52 +2,46 @@
 
 Keep your face visible from the first frame through the last. Pin the camera away from approval controls. Open the [workspace](https://chaospilot-production-b97cffab.up.railway.app), [Run.consume and MCP tools](engine.py), [recorded results](case-study/RESULTS.md) and [reviewed diff](case-study/proposal.patch) before recording. Keep a completed run in the same browser session as a backup. Hide secrets and notifications. Replace bracketed cues with the values on screen. The recording must last 2–5 minutes. Verify playback while signed out, with Drive sharing set to Anyone with the link, Viewer.
 
-## 0:00–0:25 · Introduce yourself and click Try Interactive Demo
+## 0:00–0:30 · Open Applications and start ParcelFlow
 
-Hi, I’m Drishti, a final-year computer science student. Imagine checkout starts responding three times faster, but the payment still goes through after the customer sees an error. Would you ship that change?
+Hi, I’m Drishti. Imagine you’re tracking a parcel. The company still has your shipment record, but the carrier’s estimate service goes offline. Can you still see where your parcel is?
 
-I built ChaosPilot to help developers answer that question by testing a failure, reviewing the evidence and repeating the test after a change.
+I built ChaosPilot to test questions like that. I’ll select availability and start an investigation. ParcelFlow is a disposable testing environment running on Railway. You can try it yourself without installing Docker or supplying a key.
 
-## 0:25–0:55 · Click Start Resilience Investigation and open an analyst event
+## 0:30–1:05 · Expand topology and execution steps
 
-This sandbox sends real HTTP requests through five services. The orders and payments are synthetic. You can try this without installing anything.
+The tracking service needs shipment data and a carrier estimate. We warm it up once, then ask twice about the same shipment. Each response needs the right shipment details and estimate within 200 milliseconds. A fast error still fails.
 
-The timeline is updating as the investigation runs. Here’s the read tool the model picked, [tool name]. If I open the matching result, I can see [one actual field]. The model call also shows its timing and reported token usage.
+Here’s the baseline. LangGraph coordinates the investigation. Groq proposes competing explanations and can ask for evidence through MCP. Expand a model call to see its timing and token use, then open the tool result to see what came back.
 
-## 0:55–1:25 · Show Competing hypotheses and approve the displayed experiment
+## 1:05–1:40 · Review the experiment
 
-The analyst proposed several explanations. This one predicts [brief prediction]. The backend ranks the tests using expected information, impact and uncertainty, with penalties for cost and risk. Those estimates can be wrong.
+The proposed test today is [read the fault and reason]. Python ranks the options using the model’s estimates of impact, information gain and uncertainty, with penalties for cost and risk.
 
-Here’s the actual fault, [name and intensity]. I’m approving this experiment once. I can stop the run here if I need to.
+The workflow pauses here. I can reject the proposal or stop the run. I’ll approve this specific experiment. The backend checks my decision and consumes it once. The model can’t type a shell command or choose an arbitrary target.
 
-## 1:25–1:55 · Show Findings, then review the next gate
+## 1:40–2:15 · Inspect the evidence
 
-The investigator compares the baseline and the fault traces. This request shows [observed result]. If the evidence is weak, the graph can ask for another experiment.
+During the fault, [read the response codes and passing count]. After cleanup, [read the recovery results]. Look at the direct carrier request too. That tells us whether the fault actually reached the dependency.
 
-Now the engineer is proposing [policy]. Here’s exactly what changes. I’ll approve that separately so the sandbox can replay the fault. On a customer system the connector leaves deployment to the operator.
+Here’s the investigator’s explanation. I’m checking it against the requests because the model can be wrong. If the evidence supports a temporary cache, I get a second decision.
 
-## 1:55–2:30 · Show Run.consume and execute_approved_experiment in engine.py
+## 2:15–2:55 · Review and verify
 
-Here’s a small piece of code I’d like to show you. This tool calls consume before it runs anything. The stored approval has to match both the action and the selected fault. Otherwise Python raises an error. Then it clears the grant, so the same permission can’t be reused.
+[If offered, approve the cache. Otherwise open a completed report and identify it as a previous run.]
 
-I could have relied on the model prompt to ask for permission. I chose a backend check because a mistaken model response shouldn’t authorize an experiment.
+For 30 seconds, tracking can reuse a recent carrier estimate. We repeat the warm-up, fault and checks. Here are the passing counts before and after [read both]. Did the carrier still show the fault? That matters because the dependency recovering on its own would give us a misleading result.
 
-## 2:30–3:00 · Return to Repair & verification
+There’s a trade-off. The estimate could be stale, and a first-time lookup has nothing cached. I’d want to review those cases before shipping.
 
-The verdict here is [verdict]. The main measurement changed from [before] to [after]. I also check successful orders and late charges because a better response time can hide a worse customer outcome.
+## 2:55–3:40 · Show the connector and recorded MongoDB evidence
 
-In one recorded deadline test, P95 dropped from 335 to 113 milliseconds. All four orders failed and four payments completed late. I wouldn’t ship that deadline change alone.
+For a developer’s own Compose app, a local connector polls for approved jobs. The operator chooses the route and workload. Source changes stay under human review.
 
-## 3:00–3:40 · Switch to the recorded external results and patch
+Here’s a separate recorded investigation using Docker’s Flask and MongoDB example. We stalled an existing database connection. The original client timed out in all three trials. The first AI proposal only limited server selection, which missed that open connection.
 
-Here’s a separate staging investigation using Docker’s Flask and MongoDB example. We stalled a database connection for two seconds. All three original requests timed out at the observer.
+The reviewed patch also bounded socket and connection waits. In an isolated copy, all three trials returned a graceful 503 within 510 milliseconds. All five healthy checks preserved the original greeting. Those separate timeouts can add up, so the 800 millisecond target still needs testing under other failures.
 
-I used AI to help write and review the repair. Its first suggestion limited how long the driver spent choosing a server. That missed a connection already waiting for a reply. After review, the approved patch also bounded socket waits and returned a clear 503.
+## 3:40–4:00 · Reopen history
 
-We applied it only to a disposable copy. All three replays returned the expected error within 510 milliseconds, and five normal greetings stayed identical.
-
-## 3:40–4:00 · Face camera
-
-That’s a faster, clearer failure. The database was still unavailable. Separate timeouts can add up, so these trials don’t guarantee an 800 millisecond deadline. What I can defend is the original observation, the reviewed change and the result of testing it under the same conditions.
-
-**If the run differs** — Approve each additional proposal only after reading it. If the provider is slow, show the live retry event and say “I’m switching to a completed run from this browser to show verification.” Use a second tab for History if the run is active. Stop the active run before switching reports. Never present a recorded result as live.
+I can reopen the report here and see what we approved, what actually ran and what changed. That’s the question I want ChaosPilot to answer before a release. When a dependency fails, what can our users still do, and what evidence do we have?
