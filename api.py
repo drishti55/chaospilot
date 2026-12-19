@@ -15,6 +15,9 @@ from sqlalchemy import (
     update,
 )
 from connected import install
+from investigation import Investigation
+from typing import Literal
+import parcel, bridge
 from pydantic import StrictBool
 from engine import Run, Schema
 from lab import cluster, discover, metrics, links
@@ -47,7 +50,7 @@ async def lifespan(app):
         c.execute(
             update(runs).where(runs.c.status == "Running").values(status="Interrupted")
         )
-    async with cluster():
+    async with cluster(), parcel.cluster():
         yield
         tasks = [r.task for r in active.values()]
         for t in tasks:
@@ -81,7 +84,9 @@ def snapshot(r):
         state=r.state,
         events=r.events,
         pending=r.pending,
-        live=dict(
+        live={}
+        if isinstance(r, Investigation)
+        else dict(
             fault=r.lab.fault,
             config=r.lab.config,
             services={n: metrics(r.lab.rows, n) for n in links},
@@ -94,7 +99,7 @@ def save(r):
         c.execute(
             update(runs)
             .where(runs.c.id == r.id)
-            .values(status=r.state["status"], report={**snapshot(r), "pending":None})
+            .values(status=r.state["status"], report={**snapshot(r), "pending": None})
         )
 
 
@@ -132,13 +137,14 @@ async def system() -> dict:
 
 
 @app.get("/api/runs", response_model=list[Summary])
-async def history(req: Request) -> list[dict]:
+async def history(req: Request, application: str | None = None) -> list[dict]:
+    key = runs.c.report["state"]["application"].as_string()
     with db.connect() as c:
         return [
             dict(x)
             for x in c.execute(
                 select(runs.c.id, runs.c.status, runs.c.created)
-                .where(runs.c.owner == req.state.owner)
+                .where(runs.c.owner == req.state.owner, key == application)
                 .order_by(runs.c.created.desc())
                 .limit(50)
             ).mappings()
@@ -146,7 +152,12 @@ async def history(req: Request) -> list[dict]:
 
 
 @app.post("/api/runs", response_model=Created)
-async def start(req: Request) -> dict:
+async def start(
+    req: Request,
+    application: str | None = None,
+    replay: str | None = None,
+    objective: Literal["availability", "latency", "correctness"] = "availability",
+) -> dict:
     if not (os.getenv("MODEL_KEY") or os.getenv("GROQ_API_KEY")):
         raise HTTPException(
             503, "Set MODEL_KEY in .env and restart to enable cloud investigations."
@@ -154,6 +165,25 @@ async def start(req: Request) -> dict:
     owner = req.state.owner
     if not req.cookies.get("pilot"):
         raise HTTPException(403, "Load the dashboard first")
+    prior = None
+    if replay:
+        if not application or application == "parcel":
+            raise HTTPException(409, "Only staging reports can be replayed manually")
+        prior = read(req, replay)["state"]
+        if (
+            prior.get("application") != application
+            or prior["status"] != "Completed"
+            or not prior.get("experiment")
+        ):
+            raise HTTPException(
+                409, "Select a completed investigation from this application"
+            )
+    if application:
+        info = await resolve(req, application)
+        if not info["online"]:
+            raise HTTPException(409, "Connect the staging worker first.")
+        if prior and prior["topology"].get("scope") != info["topology"]["scope"]:
+            raise HTTPException(409, "Replay requires the original staging policy")
     if len(active) >= 3 or any(r.owner == owner for r in active.values()):
         raise HTTPException(
             409, "Sandbox busy. Finish the active run or retry shortly."
@@ -170,7 +200,22 @@ async def start(req: Request) -> dict:
     for key, _ in buckets:
         counts[key] = counts.get(key, 0) + 1
     id = secrets.token_hex(12)
-    r = Run(id, save)
+    if application:
+        adapter = (
+            parcel.Parcel()
+            if application == "parcel"
+            else bridge.connections[application]
+        )
+        r = Investigation(id, save, application, adapter, info["topology"], objective)
+        if prior:
+            r.prior = prior
+            r.state.update(
+                objective=prior["objective"],
+                replay_of=replay,
+                prior_rows=prior["experiment"]["rows"],
+            )
+    else:
+        r = Run(id, save)
     r.owner = owner
     with db.begin() as c:
         c.execute(
@@ -298,7 +343,7 @@ async def verification(req: Request, id: str) -> dict:
     return read(req, id)["state"].get("verification", {})
 
 
-install(app, meta, db)
+resolve = install(app, meta, db)
 
 if os.path.isdir("dist"):
     app.mount("/", StaticFiles(directory="dist", html=True))

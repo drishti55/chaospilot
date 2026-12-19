@@ -9,7 +9,7 @@ FROM python:3.11-slim
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt && useradd -m pilot && chown pilot /app
-COPY api.py engine.py lab.py connected.py ./
+COPY api.py engine.py lab.py connected.py parcel.py bridge.py investigation.py ./
 COPY CONNECTOR.md ./
 COPY connector ./connector
 COPY --from=frontend /src/dist dist

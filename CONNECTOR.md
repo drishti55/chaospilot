@@ -9,14 +9,29 @@ python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
 read -rsp 'Paste workspace token: ' PILOT_TOKEN; echo; export PILOT_TOKEN
-read -rsp 'Paste your Groq key: ' GROQ_API_KEY; echo; export GROQ_API_KEY
 export RELAY_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(40))')"
 python -m connector.setup /absolute/path/to/compose.yaml
 ```
 
 Choose the service name, staging project, internal HTTP port, GET path, optional expected text and latency budget. Keep the terminal and secret available during testing. Inspect staging.json and pilot.override.yaml before running the generated Compose command. It can recreate the target and start dependencies. Existing ports, mounts and credentials remain in effect. Never point this at production. The wizard uses the default network and loopback ports 18980 and 18981. Custom networks require manual relay configuration.
 
-Copy the command shown in the workspace, substitute the same manifest path, then confirm your project and each proposed fault. Inspect the local report before publication. Click Refresh history. For local-only use omit --publish and for the deterministic first fault omit --ai. Remove the standalone relay and restore your original staging configuration through your normal deployment process when done.
+## Browser-controlled mode
+
+On Applications select Connect an application, register the staging app and copy its token. Use only your trusted dashboard origin. The downloaded worker needs a local Unix Docker context and the same RELAY_TOKEN used to provision the relay. The hosted model runs on the server. No local model key is needed for this mode.
+
+```bash
+python -m connector /absolute/path/to/compose.yaml staging.json --overlay pilot.override.yaml --connect https://chaospilot-production-b97cffab.up.railway.app/api/apps/APP_ID
+```
+
+Substitute the exact application URL shown in the workspace. Review the printed scope and type the staging project name once. Browser mode permits only safe repeatable GET/HEAD workloads and requires log_services to be empty. Never use URLs with side effects. Every listed relay fault must be acceptable for all traffic on this dedicated route. The browser cannot supply commands, URLs, Docker operations, credentials, files or request bodies.
+
+The connector polls outbound with the per-app token and a temporary lease. A job expires after 35 seconds and requires acknowledgement. Each fault needs dashboard approval. Disconnecting or cancelling revokes the active job. If communication fails a fault can persist until the relay's eight-second expiry. Allow 15 seconds for a lost connection to expire. Reconnect after an hour, a restart or any deployment change. Treat the application token like a password. It also permits report uploads and does not automatically expire with the worker.
+
+The dashboard automatically saves service names, declared and inferred edges, probe budgets, status codes, timings, pass flags, correlation IDs and agent events. The hosted model receives selected metadata and measurements. The worker does not send logs, full manifests or response bodies. No edits are applied remotely. After an independent review and authorized staging deployment, reconnect with the same policy and use Replay original test. A policy hash and original fault constrain replay. Results do not attest that a particular patch was deployed.
+
+## Standalone terminal mode
+
+For operator-driven investigations use --ai with GROQ_API_KEY set locally, or omit --ai for the first allowed fault. Use --publish URL to upload a reviewed report to the same application. Imported reports are separate from dashboard runs. Remove temporary routing and the relay through your normal deployment process when done.
 
 ## Optional source review and verification
 
@@ -34,7 +49,7 @@ All assertions must pass. Use repeatable, safe test data. Non-GET/HEAD probes re
 
 ## Workspace and permissions
 
-The dashboard registers applications and displays reports. Only the local operator controls discovery, approvals and execution. A workspace token authorizes uploads for one application. History is tied to the browser cookie. There are no organization accounts, token rotation or signed reports. Use a private deployment with trusted operators. To host the dashboard locally, follow [the repository setup](https://github.com/drishti55/chaospilot#run-locally).
+Local policy controls execution. Browser sessions own applications, reports and approval decisions. A workspace token authenticates a worker for one application. History is tied to the browser cookie. There are no organization accounts, token rotation or signed reports. Use a private deployment with trusted operators. To host the dashboard locally, follow [the repository setup](https://github.com/drishti55/chaospilot#run-locally).
 
 ## Try two disposable deployments
 

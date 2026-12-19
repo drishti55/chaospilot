@@ -22,11 +22,18 @@ async def main():
     parser.add_argument("--source", action="append", default=[])
     parser.add_argument("--ai", action="store_true")
     parser.add_argument("--replay", type=Path)
+    parser.add_argument(
+        "--connect", help="Serve read-only dashboard jobs for this application URL"
+    )
     parser.add_argument("--publish", help="Dashboard application URL")
     args = parser.parse_args()
     policy = Policy.model_validate_json(Path(args.policy).read_text())
     adapter = Compose(policy, args.manifest)
     adapter.overlays = args.overlay
+    if args.connect:
+        from .bridge import serve
+
+        return await serve(adapter, args.connect)
     from .review import inspect_repo, patch
 
     if args.source and not (args.repo and args.ai):

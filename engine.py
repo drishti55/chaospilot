@@ -233,10 +233,10 @@ def compact(value):
 
 
 class Run:
-    def __init__(self, id, save):
+    def __init__(self, id, save, adapter=None):
         self.id = id
         self.save = save
-        self.lab = Lab()
+        self.lab = adapter or Lab()
         self.state = dict(history=[], steps=0, status="Running")
         self.events = []
         self.pending = self.grant = self.previous = self.replay = None
@@ -314,6 +314,9 @@ class Run:
                 ),
             ),
         ]
+        return await self.decide(role, messages, schema)
+
+    async def decide(self, role, messages, schema):
         reads = [
             dict(
                 type="function",
@@ -623,12 +626,21 @@ class Run:
         )
         return g.compile(checkpointer=InMemorySaver())
 
+    def tools(self):
+        return server(self)
+
+    def cleanup(self):
+        if self.previous:
+            self.lab.config = self.previous
+        self.lab.reset()
+        labs.pop(self.lab.key, None)
+
     async def run(self, model=None):
         self.start = now()
         try:
             async with (
                 asyncio.timeout(600),
-                create_connected_server_and_client_session(server(self)) as client,
+                create_connected_server_and_client_session(self.tools()) as client,
             ):
                 self.client = client
                 self.model = model or ChatOpenAI(
@@ -651,7 +663,12 @@ class Run:
                         break
                     self.pending = result["__interrupt__"][0].value
                     self.pending["token"] = result["__interrupt__"][0].id
-                    self.event("Approval required", proposal={k:v for k,v in self.pending.items() if k!="token"})
+                    self.event(
+                        "Approval required",
+                        proposal={
+                            k: v for k, v in self.pending.items() if k != "token"
+                        },
+                    )
                     inp = Command(resume=await self.answer.get())
         except asyncio.CancelledError:
             self.state["status"] = "Cancelled"
@@ -665,8 +682,5 @@ class Run:
             traceback.print_tb(exc.__traceback__)
         finally:
             self.pending = self.grant = None
-            if self.previous:
-                self.lab.config = self.previous
-            self.lab.reset()
-            labs.pop(self.lab.key, None)
-            self.event("Sandbox reset", status=self.state["status"])
+            self.cleanup()
+            self.event("Execution closed", status=self.state["status"])

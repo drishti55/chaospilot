@@ -1,6 +1,7 @@
-"""Session-owned staging applications. Connectors can only publish evidence."""
+"""Session-owned staging applications. Authenticated outbound connectors can claim only their own jobs."""
 
 import hashlib
+import bridge, parcel
 import secrets
 from datetime import UTC, datetime
 
@@ -102,8 +103,7 @@ def install(app, meta, db):
                 ).mappings()
             ]
 
-    @app.post("/api/apps/{uid}/reports")
-    async def publish(req: Request, uid: str):
+    def authenticate(req, uid):
         digest = hashlib.sha256(
             req.headers.get("authorization", "").removeprefix("Bearer ").encode()
         ).hexdigest()
@@ -112,6 +112,48 @@ def install(app, meta, db):
                 select(apps.c.id).where(apps.c.id == uid, apps.c.digest == digest)
             ):
                 raise HTTPException(403)
+
+    @app.post("/api/apps/{uid}/bridge/{action}")
+    async def channel(
+        req: Request,
+        uid: str,
+        action: Literal["register", "poll", "ack", "active", "result"],
+    ):
+        authenticate(req, uid)
+        if not 0 < int(req.headers.get("content-length", "0")) <= 32000:
+            raise HTTPException(413)
+        try:
+            return bridge.exchange(uid, action, await req.json())
+        except (ValueError, ValidationError):
+            raise HTTPException(422, "Invalid connector message")
+
+    async def resolve(req: Request, uid: str):
+        if uid == "parcel":
+            topology = await parcel.discover()
+            return dict(
+                online=all(
+                    n["health"] == "healthy" for n in topology["nodes"].values()
+                ),
+                topology=topology,
+            )
+        with db.connect() as c:
+            if not c.scalar(
+                select(apps.c.id).where(
+                    apps.c.id == uid, apps.c.owner == req.state.owner
+                )
+            ):
+                raise HTTPException(404)
+        link = bridge.connections.get(uid)
+        return dict(
+            online=bool(link and link.online()),
+            topology=link.topology() if link and link.online() else None,
+        )
+
+    app.get("/api/apps/{uid}/status")(resolve)
+
+    @app.post("/api/apps/{uid}/reports")
+    async def publish(req: Request, uid: str):
+        authenticate(req, uid)
         length = req.headers.get("content-length", "0")
         if not length.isdecimal() or len(length) > 6 or not 0 < int(length) <= 256000:
             raise HTTPException(413)
@@ -147,6 +189,7 @@ def install(app, meta, db):
                 "connector/__main__.py",
                 "connector/relay.py",
                 "connector/compose.py",
+                "connector/bridge.py",
                 "connector/investigate.py",
                 "connector/review.py",
                 "connector/setup.py",
@@ -161,3 +204,5 @@ def install(app, meta, db):
             media_type="application/zip",
             headers={"Content-Disposition": "attachment; filename=chaospilot.zip"},
         )
+
+    return resolve
