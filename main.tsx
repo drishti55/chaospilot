@@ -618,14 +618,12 @@ function App() {
           <button
             disabled={busy || running}
             onClick={() =>
-              running
-                ? stop()
-                : act(async () => {
-                    show(undefined);
-                    sample(undefined);
-                    system(await api("system"));
-                    go(0);
-                  })
+              act(async () => {
+                show(undefined);
+                sample(undefined);
+                system(await api("system"));
+                go(0);
+              })
             }
           >
             <RotateCcw size={15} />

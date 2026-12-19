@@ -51,21 +51,3 @@ We applied it only to a disposable copy. All three replays returned the expected
 That’s a faster, clearer failure. The database was still unavailable. Separate timeouts can add up, so these trials don’t guarantee an 800 millisecond deadline. What I can defend is the original observation, the reviewed change and the result of testing it under the same conditions.
 
 **If the run differs** — Approve each additional proposal only after reading it. If the provider is slow, show the live retry event and say “I’m switching to a completed run from this browser to show verification.” Use a second tab for History if the run is active. Stop the active run before switching reports. Never present a recorded result as live.
-
-## Interview preparation for the checkout sandbox
-
-| Likely question | Answer to defend | Code to open |
-|---|---|---|
-| What does the model actually control? | Each role chooses an allowlisted read tool and returns a typed decision. The analyst proposes tests, the investigator requests more evidence or diagnoses, and the engineer selects a policy. The graph ranks proposals and dispatches bounded writes. | [Run.ask and server](engine.py) |
-| What makes the plan adaptive? | New measurements enter history. Weak evidence routes back to planning. Tried faults are removed. Confidence changes by 0.2 according to a metric threshold. A single successful experiment alone cannot demonstrate replanning. | [Run.graph](engine.py) |
-| How do you stop a prompt injection from becoming an action? | Treat tool output as data. Only read functions are selectable. Validate arguments, check session ownership and consume a matching one-use grant inside the MCP action. Prompt instructions alone are insufficient. | [decision and stop](api.py), [Run.consume](engine.py) |
-| Why measure duplicates and late charges separately? | A client timeout can leave the downstream payment running. A duplicate is an additional charge for the same ID. A late charge belongs to an order that never completed. A deadline may shorten waits while leaving a financial side effect in the synthetic ledger. | [Lab.handle and Lab.run](lab.py) |
-| Who decides if the repair worked? | Deterministic code compares retries, duplicates or gateway P95, depending on the fault. It also considers recovery, errors and late charges. For example, the local deadline test lowered P95 from 343.21 to 98.15 ms but left four late charges. | [compare](engine.py) |
-
-**Architecture follow-ups**
-
-- **Why MCP in memory?** The SDK negotiates a session, lists tools and exchanges typed requests in process. It avoids exposing an extra public endpoint. It does not provide process-level isolation.
-- **Why SSE?** The server sends progress in one direction. Approvals and cancellation are ordinary POST requests. The browser can reopen the stream and receive a current snapshot.
-- **What survives a restart?** SQL stores reports. Live tasks, grants, counters and interrupt checkpoints are process-local. One replica is required. Interrupted runs cannot resume after a restart.
-- **What would you change at scale?** Move work to isolated workers, persist checkpoints, centralize quotas, and use larger repeated samples with confidence intervals. Four requests cannot establish a production SLO.
-- **What AI-generated code did you fix?** Explain the retry-counting error in [DEV_NOTES.md](DEV_NOTES.md). Reused order IDs made inferred counts unreliable. The order service now counts actual retries in the loop.

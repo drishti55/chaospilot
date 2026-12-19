@@ -32,22 +32,9 @@ Probes support GET, HEAD, POST, PUT and PATCH. For example, a read-only search o
 
 All assertions must pass. Use repeatable, safe test data. Non-GET/HEAD probes require additional approval because they run multiple times, including during recovery. The connector cannot undo application writes.
 
-# Investigate an existing Compose deployment
+## Workspace and permissions
 
-The browser owns registration and evidence review. The local operator owns discovery, the test definition, approvals and execution. The server has no Docker credentials, command channel or ability to trigger a run. The existing synthetic lab lives at `/?demo`.
-
-## Run locally
-
-Use Python 3.11+, Docker with Compose v2 or later on a local Unix socket, and a current Node installation. In the repository, activate a virtual environment and run the following.
-
-```sh
-python -m pip install -r requirements.txt
-npm ci
-npm run build
-python -m uvicorn api:app --host 127.0.0.1 --port 8090
-```
-
-Visit http://127.0.0.1:8090 and register a staging application. Save its write-only token in PILOT_TOKEN using a secret manager or hidden terminal input. The workspace is tied to the current browser cookie. Use the same browser for history. The token only authorizes uploads to that application. Use a private deployment with trusted operators. There are no organization accounts, token rotation or audit-grade report signatures.
+The dashboard registers applications and displays reports. Only the local operator controls discovery, approvals and execution. A workspace token authorizes uploads for one application. History is tied to the browser cookie. There are no organization accounts, token rotation or signed reports. Use a private deployment with trusted operators. To host the dashboard locally, follow [the repository setup](https://github.com/drishti55/chaospilot#run-locally).
 
 ## Try two disposable deployments
 

@@ -1,6 +1,11 @@
 .env
 .venv/
 *.db*
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.log
 __pycache__/
 .pytest_cache/
 .ruff_cache/
@@ -15,6 +20,5 @@ dist/
 .railway/
 staging-*.json
 staging-*.patch
-
 staging.json
 pilot.override.yaml

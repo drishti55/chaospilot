@@ -247,7 +247,7 @@ async def investigate(adapter, choices, approve, ai=False, previous=None, contex
             verdict = compare(s, previous)
             if not ai:
                 return dict(verdict=verdict)
-            for attempt in range(2):
+            for _ in range(2):
                 try:
                     data = {
                         k: s[k]["rows"] for k in ("baseline", "experiment", "recovery")

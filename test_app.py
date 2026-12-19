@@ -1,7 +1,10 @@
-import asyncio, pytest
+import asyncio
 from types import SimpleNamespace
-from engine import *
-from lab import cluster, defaults
+
+import pytest
+
+from engine import Repair, Run
+from lab import Lab, cluster, defaults
 
 
 class Fixture:

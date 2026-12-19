@@ -56,11 +56,21 @@ The repair improved **graceful failure** in these three trials. Database service
 
 ## What the demo measures
 
-In a [recorded checkout run](DEMO.md), shortening the deadline reduced gateway P95 from 335.13 to 113.19 ms. All four orders failed and four simulated payments completed late. The verdict was partially improved. A faster error was not a successful checkout. New runs can select other faults.
+In a recorded checkout run, shortening the deadline reduced gateway P95 from 335.13 to 113.19 ms. All four orders failed and four simulated payments completed late. The verdict was partially improved. A faster error was not a successful checkout. New runs can select other faults.
+
+In a signed-out browser run, Groq selected a duplicate-request experiment. The timeline received 18 SSE updates and eight MCP results. Six successful model calls reported 8,195 tokens. Both approvals succeeded once, and replaying either decision returned HTTP 409. A separate cancellation cleared the pending action and fault.
+
+## Other staging observations
+
+| Application | Baseline / fault / recovery (ms) | Observation |
+|---|---|---|
+| [Docker Flask example](https://github.com/docker/awesome-compose/tree/2fee7d3e736cd8a6576bdbc8ac8b85508b5f5959/flask) | 2.77 / 357.95 / 3.96 | A 350 ms ingress delay explained the missed 250 ms budget. An unchanged replay took 356.09 ms. No source repair was justified. |
+| ParcelFlow tracking | 14.40 / 361.10 / 7.22 | Carrier delay exceeded 30 ms. Shipment PF-1048 and Northline were correct. |
+| DeskOps ticket lookup | 3.72 / 362.45 / 3.77 | SLA delay exceeded 20 ms. Ticket 1 still returned Incident response. |
+
+ParcelFlow and DeskOps were separate AI-assisted evaluation apps. Each received a 350 ms internal delay. Their illustrative budgets were four times the largest of five normal reads, rounded up to 10 ms. Each window used one GET. The results show a budget miss, not a verified application defect or repair.
 
 ## Engineering decisions
-
-These are design rationales to evaluate against the implementation, not claims about who originally suggested every choice.
 
 | Problem | Choice and alternative | Evidence and trade-off |
 |---|---|---|
@@ -95,10 +105,10 @@ Use SQLite by default or set DATABASE_URL for PostgreSQL. The hosted service use
 
 ## Verification and limits
 
-Run `.venv/bin/python -m pytest -q test_app.py` for the existing scripted graph, HTTP, permission and session checks. They require loopback sockets. Use `npm run build` to type-check and bundle. For a live check try the hosted steps above, inspect a result and stop a second run. See [the submission audit](AUDIT.md) for the evidence behind each requirement.
+Run `.venv/bin/python -m pytest -q test_app.py` for the existing scripted graph, HTTP, permission and session checks. They require loopback sockets. Use `npm run build` to type-check and bundle. For a live check try the hosted steps above, inspect a result and stop a second run.
 
-The demo permits three experiments, twenty model requests and ten minutes including approval waits. Quotas, provider failures and browser session loss can interrupt work. Saved reports are history, not cross-session model memory. The dashboard is not an enterprise identity system. Review staging logs before sharing. Instruction isolation and tool restrictions reduce prompt-injection risk but cannot guarantee correct model advice. The [earlier external Flask test](STAGING_RUN.md) shows a case where the evidence did not justify a code repair.
+The demo permits three experiments, twenty model requests and ten minutes including approval waits. Quotas, provider failures and browser session loss can interrupt work. Saved reports are history, not cross-session model memory. The dashboard is not an enterprise identity system. Review staging logs before sharing. Instruction isolation and tool restrictions reduce prompt-injection risk but cannot guarantee correct model advice.
 
 ## AI-assisted development
 
-AI assisted with implementation, review, debugging, test design and documentation. One generated retry calculation inferred attempts by matching order IDs. Duplicate requests reuse IDs, so two rows could match one payment and produce a negative retry count. The corrected [Lab.handle](lab.py) increments a counter only when another attempt begins. See [development notes](DEV_NOTES.md), [rejected repair proposals](case-study/README.md) and the [recording guide](DEMO.md).
+AI assisted with implementation, review, debugging, test design and documentation. One generated retry calculation inferred attempts by matching order IDs. Duplicate requests reuse IDs, so two rows could match one payment and produce a negative retry count. The corrected [Lab.handle](lab.py) increments a counter only when another attempt begins. The [existing tests](test_app.py) check the counter under outages and intermittent failures. Another correction in [Run.ask](engine.py) returns each tool result as a ToolMessage tied to the original call ID instead of passing it as a new user instruction.

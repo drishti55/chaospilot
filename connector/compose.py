@@ -113,6 +113,7 @@ class Compose:
     def __init__(self, policy, manifest):
         self.p = policy
         self.manifest = manifest
+        self.overlays = []
         self.lease = secrets.token_hex(16)
 
     def control(self, action):
@@ -135,6 +136,9 @@ class Compose:
             "DOCKER_HOST", "unix://"
         ).startswith("unix://"):
             raise ValueError("Local Unix Docker context required")
+        overlay_args = []
+        for overlay in self.overlays:
+            overlay_args.extend(["-f", overlay])
         config = json.loads(
             docker(
                 "compose",
@@ -142,7 +146,7 @@ class Compose:
                 p.project,
                 "-f",
                 self.manifest,
-                *sum((["-f", x] for x in getattr(self, "overlays", [])), []),
+                *overlay_args,
                 "config",
                 "--format",
                 "json",
