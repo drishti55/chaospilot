@@ -1,15 +1,30 @@
 # ChaosPilot
-See the [Flask–MongoDB resilience case study](case-study/README.md) for the pinned upstream application, live Groq traces and proposed repair.
 
-Start with the [Docker Compose staging connector](CONNECTOR.md) to investigate your own application. The local dashboard opens the application workspace. Use `/?demo` for the original synthetic lab. The hosted verification records below describe the earlier demo release.
+ChaosPilot helps developers test how a staging application handles dependency failures. An AI planner proposes a fault, a human approves it, and the connector measures the application's response. After a reviewed change, the same workload and acceptance criteria determine whether the repair helped.
 
-## Synthetic lab and prior deployment
+[Application workspace](https://chaospilot-production-b97cffab.up.railway.app) · [Interactive checkout demo](https://chaospilot-production-b97cffab.up.railway.app/?demo) · [Four-minute walkthrough](DEMO.md) · [Compose connector guide](CONNECTOR.md)
 
-[Open the Railway demo](https://chaospilot-production-b97cffab.up.railway.app) · [Public repository](https://github.com/drishti55/chaospilot)
+## External case study — Flask and MongoDB
 
-Discover failures. Diagnose causes. Verify improvements.
+**Can the application tell its caller that MongoDB is unavailable within 800 ms?** We tested Docker’s [pinned Awesome Compose application](https://github.com/docker/awesome-compose/blob/2fee7d3e736cd8a6576bdbc8ac8b85508b5f5959/nginx-flask-mongo/flask/server.py#L9-L17) in an isolated staging copy. The relay held traffic on an established MongoDB connection for two seconds. We required a 503 containing “Server not available” during the stall and the original 200 greeting when healthy.
 
-[Three-minute face-cam script and interview guide](DEMO.md)
+| Measured outcome | Original | Approved repair |
+|---|---:|---:|
+| Correct 503 within 800 ms | 0/3 | **3/3** |
+| Stalled request | Client timed out after ~1,003 ms | 503 in 503.54–509.22 ms |
+| Normal checks with identical 200 body | 5/5 | 5/5 |
+| Median normal latency | 1.57 ms | 1.76 ms |
+| Median recovery latency | 4.58 ms | 7.86 ms |
+
+Groq proposed the experiment and analyzed the evidence through a LangGraph workflow with MCP tools. Review caught two proposals that limited server selection alone. The [approved patch](case-study/proposal.patch) also bounded connection and socket waits, caught PyMongo errors and returned HTTP 503. We applied it only to the disposable copy. The replays used the original policy without asking the model to judge its own repair.
+
+The repair improved **graceful failure** in these three trials. Database service remained unavailable during the stall. The client timeout obscures the original server completion time, and the separate 500 ms limits can accumulate. These trials establish no universal 800 ms guarantee.
+
+[Full results and replay traces](case-study/RESULTS.md) · [Experiment setup and AI review history](case-study/README.md) · [Original baseline](case-study/baseline.json) · [Acceptance criteria](case-study/policy.json)
+
+## Interactive e-commerce lab
+
+The hosted demo uses five sandbox services and synthetic orders. The following records cover this separate demo. The external investigation above is documented with saved evidence.
 
 ## Production verification · 19 December 2026
 
@@ -172,9 +187,9 @@ The local production image built successfully. Both Compose services passed heal
 | K · Usability | Chrome visited all nine populated pages at 1366 and 360 px with test decisions. All nine empty views passed against Docker at 390 px. |
 | Public deployment | railway.toml selects the Dockerfile, one replica and /health. Public app, PostgreSQL report persistence and live replay verified. Automatic deployment remains pending. |
 
-### Three-minute demo script
+### Four-minute demo script
 
-[Open the timed face-cam script and alternate scenario notes](DEMO.md).
+[Open the timed face-cam script and interview notes](DEMO.md).
 
 ### Five code sections to explain
 

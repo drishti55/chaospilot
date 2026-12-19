@@ -1,0 +1,135 @@
+{
+  "topology": {
+    "nodes": {
+      "backend": {
+        "health": "running",
+        "healthcheck": false,
+        "ports": [
+          9091
+        ]
+      },
+      "relay": {
+        "health": "running",
+        "healthcheck": false,
+        "ports": [
+          8081
+        ]
+      },
+      "mongo": {
+        "health": "running",
+        "healthcheck": false,
+        "ports": []
+      }
+    },
+    "edges": [
+      {
+        "source": "backend",
+        "target": "mongo",
+        "kind": "declared"
+      },
+      {
+        "source": "backend",
+        "target": "relay",
+        "kind": "inferred"
+      },
+      {
+        "source": "relay",
+        "target": "mongo",
+        "kind": "observed relay traffic"
+      }
+    ],
+    "relay": "relay",
+    "target": "mongo",
+    "probes": [
+      {
+        "service": "backend",
+        "path": "/",
+        "kind": "business",
+        "status": 200,
+        "stall_status": 503,
+        "fields": [],
+        "method": "GET",
+        "checks_text": true,
+        "max_ms": 800
+      }
+    ]
+  },
+  "baseline": {
+    "stalled_chunks": 0,
+    "rows": [
+      {
+        "probe": 0,
+        "trace": "a9ff37ed1adb49a09f6caaa1db02daa9",
+        "status": 200,
+        "correct": true,
+        "ms": 2.87,
+        "passed": true
+      }
+    ],
+    "passed": 1,
+    "total": 1,
+    "connections": 0,
+    "affected": 0,
+    "forwarded": 0,
+    "valid": true,
+    "logs": {}
+  },
+  "plan": {
+    "fault": "stall",
+    "alternatives": [
+      "latency effect causing only a 350\u202fms delay, which stays under the 800\u202fms deadline",
+      "client\u2011side timeout mis\u2011configuration (e.g., using only serverSelectionTimeoutMS) that does not trigger a stall",
+      "probe budget exhaustion leading to false\u2011negative status"
+    ],
+    "hypothesis": "Injecting the stall effect (holding all pooled PyMongo client data for 2\u202fs) will cause the next '/' request to exceed the 800\u202fms contract deadline, be cut off by the HTTP observer (<1.1\u202fs) and return a 503 with body 'Server not available'. In contrast, applying only the latency effect (adding a 350\u202fms delay before connecting to Mongo) will keep the total response time well under 800\u202fms and the request will succeed with a 200 and the greeting. This difference is observable and falsifiable by measuring status codes and response times under each fault injection.",
+    "effect": "hold client data including pooled streams for 2s"
+  },
+  "experiment": {
+    "stalled_chunks": 1,
+    "rows": [
+      {
+        "probe": 0,
+        "trace": "5e6e2c99dfd2478da021cb3caf8c43e9",
+        "status": 503,
+        "correct": true,
+        "ms": 504.88,
+        "passed": true
+      }
+    ],
+    "passed": 1,
+    "total": 1,
+    "connections": 0,
+    "affected": 0,
+    "forwarded": 0,
+    "valid": true,
+    "logs": {}
+  },
+  "recovery": {
+    "stalled_chunks": 0,
+    "rows": [
+      {
+        "probe": 0,
+        "trace": "9c2dcecdb37e42c9bdfc00c0a7b01baa",
+        "status": 200,
+        "correct": true,
+        "ms": 7.86,
+        "passed": true
+      }
+    ],
+    "passed": 1,
+    "total": 1,
+    "connections": 1,
+    "affected": 0,
+    "forwarded": 1,
+    "valid": true,
+    "logs": {}
+  },
+  "verdict": "Improved",
+  "usage": [],
+  "tools": [
+    "discover_services",
+    "workload",
+    "execute_approved_experiment",
+    "workload"
+  ]
+}

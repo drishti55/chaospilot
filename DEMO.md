@@ -1,46 +1,62 @@
-# ChaosPilot · Three-minute face-cam demo
+# ChaosPilot · Four-minute face-cam walkthrough
 
-Keep your camera clear of the approval panel. Start on [Overview](https://chaospilot-production-b97cffab.up.railway.app). The script follows the verified browser run. Use the values on your screen. Keep a completed investigation from your own session in History for longer provider delays.
+**Before recording** — Keep your camera visible in a corner. Open the [interactive demo](https://chaospilot-production-b97cffab.up.railway.app/?demo), [recorded checkout results](README.md#final-browser-check), [upstream route](https://github.com/docker/awesome-compose/blob/2fee7d3e736cd8a6576bdbc8ac8b85508b5f5959/nginx-flask-mongo/flask/server.py#L9-L17), [baseline](case-study/baseline.json), [patch](case-study/proposal.patch) and [results](case-study/RESULTS.md) in separate tabs. Use the saved measurements throughout. The screen cues leave time for clicks and pauses.
 
-## 0:00–0:20 · Face camera
+## 0:00–0:25 · Face camera
 
-“Hi, I’m Drishti. Would you ship a checkout change that cuts waiting time by two thirds? I almost would, until I looked at what happened to the payments. I built ChaosPilot to test changes like that before they reach customers.”
+Hi, I’m Drishti. If I showed you a checkout that responds three times faster, would you ship it? I’d want to know whether the order actually went through and whether the customer got charged.
 
-## 0:20–0:40 · Share Overview, click Sample normal traffic, then Start Resilience Investigation
+That’s the question behind ChaosPilot. When a dependency fails, how do we tell whether a proposed fix actually helps?
 
-“These five services make real HTTP calls inside a sandbox. The orders and payments are synthetic. Here’s the normal checkout path. I’ll start a fresh investigation so we can see what the system decides to test.”
+## 0:25–0:55 · Share the interactive demo and open System topology
 
-## 0:40–1:05 · Open the analyst event and Competing hypotheses
+This is the checkout sandbox. The gateway calls the order service. It checks the user and inventory before it calls payments.
 
-“The timeline is updating live. Groq asked the MCP server which experiments were available. The analyst estimates what each test could teach us. The application ranks those estimates against cost and risk. I can inspect the decision and the tool result here.”
+Those are real HTTP calls using synthetic orders. If payments slow down, how long should checkout wait?
 
-## 1:05–1:25 · Review the proposal and click Approve experiment
+## 0:55–1:30 · Switch to the recorded checkout table and point to the three columns
 
-“This test adds 320 milliseconds to each payment. It’s limited to four orders and seven seconds of workload. I’m approving just that experiment. If I need to interrupt it, Stop clears the fault.”
+Here’s a completed investigation. We added a 320 millisecond delay to payments. The proposed repair shortened the order service’s deadline to 90 milliseconds. The experiment and the change each needed approval.
 
-## 1:25–1:55 · Show Findings and expand a request trace
+Response time dropped from 335 milliseconds to 113. All four checkouts failed, and all four payments still completed. The order service stopped waiting. The payment service kept working.
 
-“Watch this request ID. It connects what the gateway saw to the payment call underneath it. In this run, P95 went from about 38 milliseconds to 335. All four orders still completed. The order service was willing to wait 900 milliseconds, so that delay passed straight through to the customer.”
+I wouldn’t ship that change on its own.
 
-## 1:55–2:20 · Show the configuration change and click Approve repair
+## 1:30–2:00 · Show the upstream repository and highlight todo()
 
-“The proposed fix is a much shorter deadline, 90 milliseconds. That needs a separate approval. Now ChaosPilot repeats the same delay with the new setting. Before we call this a success, I want to know two things. Did checkout finish, and did the customer get charged?”
+Next I tried an app I didn’t write. I ran a pinned copy of Docker’s Flask and MongoDB example in staging.
 
-## 2:20–2:50 · Open Repair & verification and compare P95 with late_charges
+This route checks MongoDB before it returns a greeting. If the check throws an exception, the handler returns a message saying the server isn’t available. There’s no error status here, so Flask would still send a 200.
 
-“P95 fell to 113 milliseconds. That looks great until you see zero successful checkouts and four late charges. The order service stopped waiting, but the payment service kept working. That’s why the verdict is only partially improved. I wouldn’t ship this deadline change by itself.”
+## 2:00–2:35 · Show the baseline plan, then the experiment row
 
-## 2:50–3:00 · Show JSON and History, then face camera
+Before testing, I set a rule. If MongoDB stalls, the caller should get a clear 503 within 800 milliseconds. When the database is healthy, the original greeting must stay exactly the same.
 
-“I can share the report and reopen the evidence. That’s the question ChaosPilot helps me answer. Did the change actually make checkout safer?”
+Groq considered delaying a new connection. But this app reuses connections, so that test could miss the problem. It chose to stall traffic on the existing connection for two seconds.
 
-### If the live run differs
+LangGraph coordinated the steps. The connector ran the approved test through MCP tools. Here’s the actual result. The client gave up after about a second.
 
-- **Duplicate requests.** Compare duplicates and successful orders. In the verified replay, all four checkouts succeeded both times, but idempotency removed the extra charge.
-- **Payment outage.** Compare retries and recovery. The earlier breaker test cut retries from 20 to one while checkout remained unavailable.
-- **Provider delay or another test.** Show the actual retry or next proposal. If switching reports, say “I’ll open a completed run from this session to show the outcome.” A fresh browser cannot see another session’s history.
+## 2:35–3:10 · Show the approved diff
 
-# Interview preparation
+Groq first suggested limiting how long the driver spends choosing a server. But what if the driver had already chosen one and was waiting for a reply?
+
+After feedback, Groq generated this patch. It sets separate limits for selecting a server, connecting and waiting on the socket. It also returns a 503 when the database driver reports an error.
+
+Once I had approval, I applied that exact patch only to the disposable copy.
+
+## 3:10–3:45 · Show the replay table and normal controls
+
+We kept the same fault, the same request and the same 800 millisecond limit. The original missed the deadline three times. After the patch, all three requests returned the expected 503. The slowest took 509 milliseconds.
+
+All five normal checks returned the exact same greeting. Recovery was a little slower, so I’ve included that too.
+
+The database was still unavailable. The caller just got a clear answer sooner.
+
+## 3:45–4:00 · Return to face camera
+
+Those timeout limits can add up, so three passes don’t guarantee a deadline. What I can show you is the original failure, the reviewed change and the evidence from replaying it. That’s ChaosPilot.
+
+## Interview preparation for the checkout sandbox
 
 | Likely question | Answer to defend | Code to open |
 |---|---|---|

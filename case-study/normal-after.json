@@ -1,0 +1,27 @@
+[
+  {
+    "ms": 3.46,
+    "status": 200,
+    "body": "Hello from the MongoDB client!\n"
+  },
+  {
+    "ms": 1.76,
+    "status": 200,
+    "body": "Hello from the MongoDB client!\n"
+  },
+  {
+    "ms": 1.71,
+    "status": 200,
+    "body": "Hello from the MongoDB client!\n"
+  },
+  {
+    "ms": 1.82,
+    "status": 200,
+    "body": "Hello from the MongoDB client!\n"
+  },
+  {
+    "ms": 1.44,
+    "status": 200,
+    "body": "Hello from the MongoDB client!\n"
+  }
+]

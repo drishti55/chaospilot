@@ -1,5 +1,7 @@
 # When a warm MongoDB connection stops responding
 
+[Final results and measured recovery](RESULTS.md) · [Approved staging patch](proposal.patch)
+
 ## Upstream and scope
 
 Docker [Awesome Compose, nginx-flask-mongo](https://github.com/docker/awesome-compose/tree/2fee7d3e736cd8a6576bdbc8ac8b85508b5f5959/nginx-flask-mongo) at commit `2fee7d3e736cd8a6576bdbc8ac8b85508b5f5959` is an independent teaching application. This is a staging resilience test against a stated availability contract. It makes no claim that the upstream project promised that contract.
@@ -27,7 +29,7 @@ The local harness called the existing LangGraph investigate function with a gran
 
 The planner considered a stall, new-connection latency and an already unhealthy backend. Normal requests argued against the last explanation. The first model prediction of an on-time 503 was contradicted. After two inadequate drafts the reviewer supplied PyMongo-specific timeout guidance in [policy.json](policy.json). The final [Groq review](review.json) consumed another 3,207 tokens through LangChain and restored the original response bytes. This was assisted refinement. The model's rationale overstates the guarantee. Separate 500 ms phase limits can accumulate and do not impose a single 800 ms endpoint deadline.
 
-[Reviewable proposal](proposal.patch) SHA-256 `1cd76d44145b88e63a26f6da0215019d72335ca04c4d2766506a208c17864564`. Only this version is eligible for human approval. The normal controls are in [normal-before.json](normal-before.json).
+[Reviewable proposal](proposal.patch) SHA-256 `1cd76d44145b88e63a26f6da0215019d72335ca04c4d2766506a208c17864564`. The operator approved this version for the disposable copy only. The normal controls are in [normal-before.json](normal-before.json).
 
 ## Reproduce on a dedicated staging host
 
