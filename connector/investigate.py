@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 
 class Plan(BaseModel):
     fault: str
+    alternatives: list[str] = Field(min_length=2, max_length=4)
     hypothesis: str = Field(max_length=1200)
 
 
@@ -170,15 +171,18 @@ async def investigate(adapter, choices, approve, ai=False, previous=None, contex
                 ]
                 try:
                     proposal = await ask(
-                        "Choose one allowed new-connection fault using baseline timing, dependencies and probe budgets. Predict a falsifiable outcome.",
+                        "Give distinct competing explanations in alternatives. Select the single most discriminating allowed fault. Consider pooled connections and whether a small delay can cross the deadline. Choose one allowed fault using baseline timing, dependencies and probe budgets. Predict a falsifiable outcome.",
                         Plan,
                         dict(
                             topology=s["topology"],
                             baseline=s["baseline"]["rows"],
                             allowed=remaining,
+                            reviewed=context,
                             effects={
                                 f: (
-                                    "350 ms added before connecting upstream"
+                                    "hold all client data including pooled streams for 2s"
+                                    if f == "stall"
+                                    else "350 ms added before connecting upstream"
                                     if f == "latency"
                                     else "close new connections"
                                 )
@@ -201,7 +205,9 @@ async def investigate(adapter, choices, approve, ai=False, previous=None, contex
             ).get("plan", {}).get("fault"):
                 return dict(verdict="Inconclusive", plan=None)
             proposal["effect"] = (
-                "350 ms added before upstream connect"
+                "hold client data including pooled streams for 2s"
+                if proposal["fault"] == "stall"
+                else "350 ms added before upstream connect"
                 if proposal["fault"] == "latency"
                 else "close new connections"
             )
@@ -228,11 +234,12 @@ async def investigate(adapter, choices, approve, ai=False, previous=None, contex
                         k: s[k]["rows"] for k in ("baseline", "experiment", "recovery")
                     }
                     finding = await ask(
-                        "Explain observations, cite a zero-based experiment probe, note confounders and recommend one reviewable configuration or source change. Do not claim deployment. Never suggest weakening assertions, changing budgets or reducing fault intensity. Say no source fix is warranted when the injected fault alone explains the breach and suggest a caller resilience measure. Distinguish injected failures from code defects. If sources are supplied, cite a relevant exact path and Python function (bare name without parentheses) in the diagnosis and path/function fields. Only for a justified repair, include change with a unique verbatim before substring and replacement after. Otherwise set change to null.",
+                        "Explain observations, cite a zero-based experiment probe, note confounders and recommend one reviewable configuration or source change. Do not claim deployment. Never suggest weakening assertions, changing budgets or reducing fault intensity. If a dependency stall violates an explicit failure response contract, analyze timeouts and exception handling. Bound in-flight operations too, not just connection setup. Catch specific driver errors. Supply one exact minimal replacement covering all necessary edits including imports. Never fabricate a healthy response. Distinguish injected failures from code defects. If sources are supplied, cite a relevant exact path and Python function (bare name without parentheses) in the diagnosis and path/function fields. Only for a justified repair, include change with a unique verbatim before substring and replacement after. Otherwise set change to null.",
                         Finding,
                         dict(
                             data,
                             verdict=verdict,
+                            stalled_chunks=s["experiment"].get("stalled_chunks"),
                             topology=s["topology"],
                             plan=s["plan"],
                             reviewed_excerpt=context,

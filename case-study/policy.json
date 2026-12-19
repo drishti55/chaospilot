@@ -1,0 +1,7 @@
+{
+  "environment":"staging","project":"cpindependent",
+  "services":["backend","relay","mongo"],"source":"backend","target":"mongo","relay":"relay",
+  "control":"http://127.0.0.1:18942","faults":["stall","latency"],
+  "probes":[{"service":"backend","url":"http://127.0.0.1:18941/","status":200,"contains":"Hello from the MongoDB client!","max_ms":800,"stall_status":503,"stall_contains":"Server not available"}],
+  "config_context":{"contract":"During a sustained dependency stall require 503 with Server not available under 800ms. Healthy and recovered requests must actually check Mongo and return the original 200 greeting. HTTP observer cuts off at 1.1 seconds. PyMongo 4.20.1. Review feedback: two prior proposals relying on serverSelectionTimeoutMS alone rejected. The warm socket is already selected. Use the PyMongo client-side operation timeout API (timeoutMS or pymongo.timeout) and catch PyMongoError for operation and selection errors. Choose a budget with headroom and justify it."}
+}

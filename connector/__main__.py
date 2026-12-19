@@ -76,7 +76,9 @@ async def main():
             json.dumps(plan),
             "Target",
             policy.target,
-            "ALL new connections through",
+            "ALL pooled and new client traffic through"
+            if plan["fault"] == "stall"
+            else "ALL new connections through",
             policy.relay,
             "up to 8s",
         )

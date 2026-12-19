@@ -1,0 +1,31 @@
+--- a/nginx-flask-mongo/flask/server.py
++++ b/nginx-flask-mongo/flask/server.py
+@@ -3,18 +3,24 @@
+ 
+ from flask import Flask
+ from pymongo import MongoClient
++from pymongo.errors import PyMongoError
+ 
+ app = Flask(__name__)
+ 
+-client = MongoClient("mongo:27017")
++client = MongoClient(
++    "mongo:27017",
++    serverSelectionTimeoutMS=500,
++    socketTimeoutMS=500,
++    connectTimeoutMS=500,
++)
+ 
+ @app.route('/')
+ def todo():
+     try:
+         client.admin.command('ismaster')
+-    except:
+-        return "Server not available"
+-    return "Hello from the MongoDB client!\n"
++    except PyMongoError:
++        return ("Server not available", 503)
++    return ("Hello from the MongoDB client!", 200)
+ 
+ 
+ if __name__ == "__main__":

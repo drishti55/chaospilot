@@ -22,6 +22,8 @@ class Strict(BaseModel):
 class Probe(Strict):
     service: str
     url: str
+    stall_status: int | None = Field(default=None, ge=100, le=599)
+    stall_contains: str | None = None
     status: int = Field(default=200, ge=100, le=599)
     equals: dict = {}
     method: Literal["GET", "HEAD", "POST", "PUT", "PATCH"] = "GET"
@@ -49,7 +51,9 @@ class Policy(Strict):
     target: str
     source: str | None = None
     probes: list[Probe] = Field(min_length=1, max_length=6)
-    faults: list[Literal["latency", "disconnect", "dependency"]] = Field(min_length=1)
+    faults: list[Literal["latency", "disconnect", "dependency", "stall"]] = Field(
+        min_length=1
+    )
     log_services: list[str] = []
     config_context: dict[str, str] = {}
 
@@ -79,7 +83,7 @@ class Policy(Strict):
         if self.source and self.source not in scope:
             raise ValueError("Unauthorized caller")
         if any(
-            (f == "dependency" and not self.source)
+            (f in ("stall", "dependency") and not self.source)
             or (f == "disconnect" and self.source)
             for f in self.faults
         ):
@@ -189,7 +193,10 @@ class Compose:
             if owner != probe.service or (owner == p.relay and key != "8080/tcp"):
                 raise ValueError("Probe port outside service scope")
         state = self.control("status")
-        if state["active"] or state["upstream"] != p.target:
+        names = {p.target}
+        for network in config[p.target].get("networks", {}).values():
+            names.update((network or {}).get("aliases", []))
+        if state["active"] or state["upstream"] not in names:
             raise ValueError("Busy relay or wrong upstream")
         if p.source:
             edges.append(dict(source=p.source, target=p.relay, kind="inferred"))
@@ -204,6 +211,7 @@ class Compose:
                     path=urlsplit(x.url).path,
                     kind=x.kind,
                     status=x.status,
+                    stall_status=x.stall_status,
                     fields=list(x.equals),
                     method=x.method,
                     checks_text=x.contains is not None,
@@ -251,6 +259,9 @@ class Compose:
                 trust_env=False, follow_redirects=False, timeout=1.0
             ) as client:
                 for index, probe in enumerate(self.p.probes):
+                    stalled = fault == "stall" and probe.stall_status is not None
+                    expected = probe.stall_status if stalled else probe.status
+                    contains = probe.stall_contains if stalled else probe.contains
                     trace = uuid.uuid4().hex
                     t = time.monotonic()
                     row = dict(probe=index, trace=trace, status=None, correct=False)
@@ -275,11 +286,8 @@ class Compose:
                                         raise ValueError("Response too large")
                                 body = json.loads(data) if probe.equals else {}
                                 row["correct"] = (
-                                    response.status_code == probe.status
-                                    and (
-                                        probe.contains is None
-                                        or probe.contains.encode() in data
-                                    )
+                                    response.status_code == expected
+                                    and (contains is None or contains.encode() in data)
                                     and all(
                                         isinstance(body, dict)
                                         and k in body
@@ -294,6 +302,8 @@ class Compose:
                     row["passed"] = row["correct"] and row["ms"] <= probe.max_ms
                     rows.append(row)
         finally:
+            if fault == "stall":
+                await asyncio.sleep(max(0, 2 - (time.monotonic() - began)))
             end = self.control("clear" if fault else "status")
         delta = end["connections"] - start["connections"]
         affected = end["affected"] - start["affected"]
@@ -303,7 +313,16 @@ class Compose:
             if fault
             else forwarded > 0 and affected == 0
         )
+        if "stall" in self.p.faults:
+            traffic = end["requests"] - start["requests"]
+            blocked = end["stalled"] - start["stalled"]
+            if fault == "stall":
+                valid = blocked > 0 and time.monotonic() - began < 8
+                await asyncio.sleep(1)
+            elif not fault:
+                valid = traffic > 0 and blocked == 0 and affected == 0
         return dict(
+            stalled_chunks=end.get("stalled", 0) - start.get("stalled", 0),
             rows=rows,
             passed=sum(x["passed"] for x in rows),
             total=len(rows),

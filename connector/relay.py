@@ -16,7 +16,7 @@ lock = Lock()
 lease = ""
 until = 0
 mode = ""
-counts = {"connections": 0, "affected": 0, "forwarded": 0}
+counts = {"connections": 0, "affected": 0, "forwarded": 0, "requests": 0, "stalled": 0}
 
 
 class Control(BaseHTTPRequestHandler):
@@ -38,7 +38,7 @@ class Control(BaseHTTPRequestHandler):
                 if self.path == "/clear":
                     until = 0
                 elif (
-                    self.path in ("/latency", "/disconnect", "/dependency")
+                    self.path in ("/latency", "/disconnect", "/dependency", "/stall")
                     and now >= until
                 ):
                     mode = self.path[1:]
@@ -54,8 +54,18 @@ class Control(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
-async def pipe(reader, writer):
+async def pipe(reader, writer, outbound=False):
     while chunk := await reader.read(65536):
+        if outbound:
+            with lock:
+                counts["requests"] += 1
+                blocked = mode == "stall" and time.monotonic() < until
+                if blocked:
+                    counts["stalled"] += 1
+            while blocked:
+                await asyncio.sleep(0.01)
+                with lock:
+                    blocked = mode == "stall" and time.monotonic() < until
         writer.write(chunk)
         await writer.drain()
     if writer.can_write_eof():
@@ -79,7 +89,7 @@ async def forward(reader, writer):
             with lock:
                 counts["forwarded"] += 1
             async with asyncio.TaskGroup() as group:
-                group.create_task(pipe(reader, upstream))
+                group.create_task(pipe(reader, upstream, True))
                 group.create_task(pipe(incoming, writer))
     except Exception:
         pass
@@ -94,7 +104,9 @@ async def main():
         target=ThreadingHTTPServer(("0.0.0.0", 8081), Control).serve_forever,
         daemon=True,
     ).start()
-    server = await asyncio.start_server(forward, "0.0.0.0", 8080)
+    server = await asyncio.start_server(
+        forward, "0.0.0.0", int(os.getenv("LISTEN_PORT", "8080"))
+    )
     await server.serve_forever()
 
 

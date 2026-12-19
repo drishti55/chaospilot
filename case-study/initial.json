@@ -1,0 +1,164 @@
+{
+  "topology": {
+    "nodes": {
+      "backend": {
+        "container": "527ed0753ae5",
+        "health": "running",
+        "healthcheck": false,
+        "ports": [
+          9091
+        ]
+      },
+      "relay": {
+        "container": "b7c5339bcfd8",
+        "health": "running",
+        "healthcheck": false,
+        "ports": [
+          8081
+        ]
+      },
+      "mongo": {
+        "container": "739074b3cfc8",
+        "health": "running",
+        "healthcheck": false,
+        "ports": []
+      }
+    },
+    "edges": [
+      {
+        "source": "backend",
+        "target": "mongo",
+        "kind": "declared"
+      },
+      {
+        "source": "backend",
+        "target": "relay",
+        "kind": "inferred"
+      },
+      {
+        "source": "relay",
+        "target": "mongo",
+        "kind": "observed relay traffic"
+      }
+    ],
+    "relay": "relay",
+    "target": "mongo",
+    "probes": [
+      {
+        "service": "backend",
+        "path": "/",
+        "kind": "business",
+        "status": 200,
+        "stall_status": 503,
+        "fields": [],
+        "method": "GET",
+        "checks_text": true,
+        "max_ms": 800
+      }
+    ]
+  },
+  "baseline": {
+    "stalled_chunks": 0,
+    "rows": [
+      {
+        "probe": 0,
+        "trace": "3058682a84dc46a78a6f2548d24e1ed8",
+        "status": 200,
+        "correct": true,
+        "ms": 2.81,
+        "passed": true
+      }
+    ],
+    "passed": 1,
+    "total": 1,
+    "connections": 0,
+    "affected": 0,
+    "forwarded": 0,
+    "valid": true,
+    "logs": {}
+  },
+  "plan": {
+    "fault": "stall",
+    "alternatives": [
+      "stall",
+      "latency"
+    ],
+    "hypothesis": "Injecting the stall effect (holding all client data including pooled connections for 2\u202fseconds) will cause the backend request to exceed the 800\u202fms contract deadline, triggering the 503 \"Server not available\" response before the 1.1\u202fs observer timeout, whereas adding a 350\u202fms latency before the upstream connection would keep the total latency under the deadline and still return a 200 greeting. Therefore, the presence of a 503 response within the deadline uniquely identifies a stall fault.",
+    "effect": "hold client data including pooled streams for 2s"
+  },
+  "experiment": {
+    "stalled_chunks": 2,
+    "rows": [
+      {
+        "probe": 0,
+        "trace": "1dd38f7488934a699520f70997f2d20d",
+        "status": null,
+        "correct": false,
+        "error": "ReadTimeout",
+        "ms": 1002.61,
+        "passed": false
+      }
+    ],
+    "passed": 0,
+    "total": 1,
+    "connections": 0,
+    "affected": 0,
+    "forwarded": 0,
+    "valid": true,
+    "logs": {}
+  },
+  "recovery": {
+    "stalled_chunks": 0,
+    "rows": [
+      {
+        "probe": 0,
+        "trace": "703c18bf817a45798390e0ecf6e5f3ca",
+        "status": 200,
+        "correct": true,
+        "ms": 6.22,
+        "passed": true
+      }
+    ],
+    "passed": 1,
+    "total": 1,
+    "connections": 0,
+    "affected": 0,
+    "forwarded": 0,
+    "valid": true,
+    "logs": {}
+  },
+  "finding": {
+    "change": {
+      "path": "nginx-flask-mongo/flask/server.py",
+      "before": "client = MongoClient(\"mongo:27017\")\n\n@app.route('/')\ndef todo():\n    try:\n        client.admin.command('ismaster')\n    except:\n        return \"Server not available\"\n    return \"Hello from the MongoDB client!\\n\"",
+      "after": "client = MongoClient(\"mongo:27017\", serverSelectionTimeoutMS=500)\n\n@app.route('/')\ndef todo():\n    try:\n        client.admin.command('ismaster')\n    except Exception:\n        return \"Server not available\", 503\n    return \"Hello from the MongoDB client!\\n\""
+    },
+    "path": "nginx-flask-mongo/flask/server.py",
+    "function": "todo",
+    "diagnosis": "The zero\u2011based experiment probe (probe 0) injected a dependency stall that caused the backend request to exceed the 800\u202fms contract deadline, resulting in a ReadTimeout after 1002\u202fms and a missing 503 response. The Flask endpoint currently catches any exception from the MongoDB health check but returns a plain string, which Flask treats as a 200 OK response. Moreover, the MongoClient is created without a serverSelectionTimeoutMS, so during a stall the driver waits far longer than the contract allows before raising an exception. Consequently, the contract \"require 503 with Server not available under 800\u202fms\" is violated, while the recovery path shows a normal 200 response when Mongo is reachable.",
+    "uncertainty": "Observations are based on a single experiment probe; other latency patterns or intermittent network issues could affect timing. The exact timeout needed may vary with deployment environment, and catching a broad Exception may mask unrelated errors.",
+    "recommendation": "Configure the MongoClient with a short serverSelectionTimeoutMS (e.g., 500\u202fms) to ensure stalls are detected within the contract window, and modify the Flask route to return an explicit 503 status code when the health check fails. This change aligns the implementation with the contract without weakening assertions or budgets.",
+    "probe": 0,
+    "line": 12,
+    "trace": "1dd38f7488934a699520f70997f2d20d"
+  },
+  "verdict": "Criteria violated",
+  "usage": [
+    {
+      "role": "Plan",
+      "model": "openai/gpt-oss-120b",
+      "tokens": 1601
+    },
+    {
+      "role": "Finding",
+      "model": "openai/gpt-oss-120b",
+      "tokens": 2809
+    }
+  ],
+  "tools": [
+    "discover_services",
+    "workload",
+    "execute_approved_experiment",
+    "workload"
+  ]
+}

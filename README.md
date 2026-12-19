@@ -1,4 +1,5 @@
 # ChaosPilot
+See the [Flask–MongoDB resilience case study](case-study/README.md) for the pinned upstream application, live Groq traces and proposed repair.
 
 Start with the [Docker Compose staging connector](CONNECTOR.md) to investigate your own application. The local dashboard opens the application workspace. Use `/?demo` for the original synthetic lab. The hosted verification records below describe the earlier demo release.
 

@@ -1,0 +1,166 @@
+{
+  "topology": {
+    "nodes": {
+      "backend": {
+        "container": "527ed0753ae5",
+        "health": "running",
+        "healthcheck": false,
+        "ports": [
+          9091
+        ]
+      },
+      "relay": {
+        "container": "b7c5339bcfd8",
+        "health": "running",
+        "healthcheck": false,
+        "ports": [
+          8081
+        ]
+      },
+      "mongo": {
+        "container": "739074b3cfc8",
+        "health": "running",
+        "healthcheck": false,
+        "ports": []
+      }
+    },
+    "edges": [
+      {
+        "source": "backend",
+        "target": "mongo",
+        "kind": "declared"
+      },
+      {
+        "source": "backend",
+        "target": "relay",
+        "kind": "inferred"
+      },
+      {
+        "source": "relay",
+        "target": "mongo",
+        "kind": "observed relay traffic"
+      }
+    ],
+    "relay": "relay",
+    "target": "mongo",
+    "probes": [
+      {
+        "service": "backend",
+        "path": "/",
+        "kind": "business",
+        "status": 200,
+        "stall_status": 503,
+        "fields": [],
+        "method": "GET",
+        "checks_text": true,
+        "max_ms": 800
+      }
+    ]
+  },
+  "baseline": {
+    "stalled_chunks": 0,
+    "rows": [
+      {
+        "probe": 0,
+        "trace": "c8e78cc4f5694c92afd3b51fca78ace4",
+        "status": 200,
+        "correct": true,
+        "ms": 4.31,
+        "passed": true
+      }
+    ],
+    "passed": 1,
+    "total": 1,
+    "connections": 1,
+    "affected": 0,
+    "forwarded": 1,
+    "valid": true,
+    "logs": {}
+  },
+  "plan": {
+    "fault": "stall",
+    "alternatives": [
+      "A sustained MongoDB stall holds pooled connections for 2\u202fs, causing the request to exceed the 800\u202fms contract and return 503.",
+      "A 350\u202fms artificial latency before connecting to MongoDB delays the request but stays under the 800\u202fms deadline, yielding a normal 200 response.",
+      "The backend Flask app could be misconfigured to return 503 regardless of Mongo status.",
+      "A network partition prevents the Flask container from reaching Mongo, leading to immediate 503."
+    ],
+    "hypothesis": "If we trigger the defined stall effect (holding all client data for 2\u202fs), the next probe will exceed the 800\u202fms timeout and the observer will record a 503 response with body \"Server not available\"; if we instead apply only the 350\u202fms latency effect, the probe will still complete within 800\u202fms and return 200 with the greeting. Observing these distinct outcomes validates that the stall fault is the discriminating cause.",
+    "effect": "hold client data including pooled streams for 2s"
+  },
+  "experiment": {
+    "stalled_chunks": 1,
+    "rows": [
+      {
+        "probe": 0,
+        "trace": "ee69903922af438a96f454c092d59d49",
+        "status": null,
+        "correct": false,
+        "error": "ReadTimeout",
+        "ms": 1002.41,
+        "passed": false
+      }
+    ],
+    "passed": 0,
+    "total": 1,
+    "connections": 0,
+    "affected": 0,
+    "forwarded": 0,
+    "valid": true,
+    "logs": {}
+  },
+  "recovery": {
+    "stalled_chunks": 0,
+    "rows": [
+      {
+        "probe": 0,
+        "trace": "e272ec9bf7594a09b5a777075fd98e0a",
+        "status": 200,
+        "correct": true,
+        "ms": 3.77,
+        "passed": true
+      }
+    ],
+    "passed": 1,
+    "total": 1,
+    "connections": 0,
+    "affected": 0,
+    "forwarded": 0,
+    "valid": true,
+    "logs": {}
+  },
+  "finding": {
+    "change": {
+      "path": "nginx-flask-mongo/flask/server.py",
+      "before": "#!/usr/bin/env python\nimport os\n\nfrom flask import Flask\nfrom pymongo import MongoClient\n\napp = Flask(__name__)\n\nclient = MongoClient(\"mongo:27017\")\n\n@app.route('/')\ndef todo():\n    try:\n        client.admin.command('ismaster')\n    except:\n        return \"Server not available\"\n    return \"Hello from the MongoDB client!\\n\"\n",
+      "after": "#!/usr/bin/env python\nimport os\n\nfrom flask import Flask\nfrom pymongo import MongoClient\nfrom pymongo.errors import ServerSelectionTimeoutError\n\napp = Flask(__name__)\n\nclient = MongoClient(\"mongo:27017\", serverSelectionTimeoutMS=700)\n\n@app.route('/')\ndef todo():\n    try:\n        client.admin.command('ismaster')\n    except ServerSelectionTimeoutError:\n        return (\"Server not available\", 503)\n    return (\"Hello from the MongoDB client!\\n\", 200)\n"
+    },
+    "path": "nginx-flask-mongo/flask/server.py",
+    "function": "todo",
+    "diagnosis": "The Flask endpoint catches any exception from MongoClient.admin.command but always returns a plain string, which Flask treats as a 200 response. The MongoClient is created without a serverSelectionTimeoutMS, so when Mongo is stalled the driver blocks (default timeout ~30\u202fs) and the HTTP observer hits its 1.1\u202fs cut\u2011off, reporting a ReadTimeout instead of the contract\u2011required 503 under 800\u202fms. Consequently the observed 503 is never produced and the contract is violated.",
+    "uncertainty": "It is unclear whether the 2\u202fs hold effect blocks the socket at the driver level or merely delays the command, and the exact default timeout of PyMongo\u202f4.20.1 may differ across environments, which could affect the observed ReadTimeout.",
+    "recommendation": "Instantiate MongoClient with a serverSelectionTimeoutMS lower than the 800\u202fms contract (e.g., 700\u202fms). Import ServerSelectionTimeoutError and catch it explicitly, returning a Flask response with status code 503. This enforces the contract and prevents long driver waits that cause observer timeouts.",
+    "probe": 0,
+    "line": 12,
+    "trace": "ee69903922af438a96f454c092d59d49"
+  },
+  "verdict": "Criteria violated",
+  "usage": [
+    {
+      "role": "Plan",
+      "model": "openai/gpt-oss-120b",
+      "tokens": 1814
+    },
+    {
+      "role": "Finding",
+      "model": "openai/gpt-oss-120b",
+      "tokens": 2948
+    }
+  ],
+  "tools": [
+    "discover_services",
+    "workload",
+    "execute_approved_experiment",
+    "workload"
+  ]
+}

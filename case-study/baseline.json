@@ -1,0 +1,165 @@
+{
+  "topology": {
+    "nodes": {
+      "backend": {
+        "container": "527ed0753ae5",
+        "health": "running",
+        "healthcheck": false,
+        "ports": [
+          9091
+        ]
+      },
+      "relay": {
+        "container": "b7c5339bcfd8",
+        "health": "running",
+        "healthcheck": false,
+        "ports": [
+          8081
+        ]
+      },
+      "mongo": {
+        "container": "739074b3cfc8",
+        "health": "running",
+        "healthcheck": false,
+        "ports": []
+      }
+    },
+    "edges": [
+      {
+        "source": "backend",
+        "target": "mongo",
+        "kind": "declared"
+      },
+      {
+        "source": "backend",
+        "target": "relay",
+        "kind": "inferred"
+      },
+      {
+        "source": "relay",
+        "target": "mongo",
+        "kind": "observed relay traffic"
+      }
+    ],
+    "relay": "relay",
+    "target": "mongo",
+    "probes": [
+      {
+        "service": "backend",
+        "path": "/",
+        "kind": "business",
+        "status": 200,
+        "stall_status": 503,
+        "fields": [],
+        "method": "GET",
+        "checks_text": true,
+        "max_ms": 800
+      }
+    ]
+  },
+  "baseline": {
+    "stalled_chunks": 0,
+    "rows": [
+      {
+        "probe": 0,
+        "trace": "d5a8045ceb5d4db1a9ae6960df3e2a47",
+        "status": 200,
+        "correct": true,
+        "ms": 3.43,
+        "passed": true
+      }
+    ],
+    "passed": 1,
+    "total": 1,
+    "connections": 0,
+    "affected": 0,
+    "forwarded": 0,
+    "valid": true,
+    "logs": {}
+  },
+  "plan": {
+    "fault": "stall",
+    "alternatives": [
+      "latency effect causing only a 350\u202fms delay, which stays under the 800\u202fms deadline",
+      "client\u2011side timeout mis\u2011configuration (e.g., using only serverSelectionTimeoutMS) that does not trigger a stall",
+      "probe budget exhaustion leading to false\u2011negative status"
+    ],
+    "hypothesis": "Injecting the stall effect (holding all pooled PyMongo client data for 2\u202fs) will cause the next '/' request to exceed the 800\u202fms contract deadline, be cut off by the HTTP observer (<1.1\u202fs) and return a 503 with body 'Server not available'. In contrast, applying only the latency effect (adding a 350\u202fms delay before connecting to Mongo) will keep the total response time well under 800\u202fms and the request will succeed with a 200 and the greeting. This difference is observable and falsifiable by measuring status codes and response times under each fault injection.",
+    "effect": "hold client data including pooled streams for 2s"
+  },
+  "experiment": {
+    "stalled_chunks": 2,
+    "rows": [
+      {
+        "probe": 0,
+        "trace": "44ea9ceadeed4bc3b82e1eb4ed55869c",
+        "status": null,
+        "correct": false,
+        "error": "ReadTimeout",
+        "ms": 1002.51,
+        "passed": false
+      }
+    ],
+    "passed": 0,
+    "total": 1,
+    "connections": 1,
+    "affected": 1,
+    "forwarded": 1,
+    "valid": true,
+    "logs": {}
+  },
+  "recovery": {
+    "stalled_chunks": 0,
+    "rows": [
+      {
+        "probe": 0,
+        "trace": "c274dda2aa8c4ca19f48f517c6363f68",
+        "status": 200,
+        "correct": true,
+        "ms": 4.58,
+        "passed": true
+      }
+    ],
+    "passed": 1,
+    "total": 1,
+    "connections": 1,
+    "affected": 0,
+    "forwarded": 1,
+    "valid": true,
+    "logs": {}
+  },
+  "finding": {
+    "change": {
+      "path": "nginx-flask-mongo/flask/server.py",
+      "before": "import os\n\nfrom flask import Flask\nfrom pymongo import MongoClient\n\napp = Flask(__name__)\n\nclient = MongoClient(\"mongo:27017\")\n\n@app.route('/')\ndef todo():\n    try:\n        client.admin.command('ismaster')\n    except:\n        return \"Server not available\"\n    return \"Hello from the MongoDB client!\\n\"",
+      "after": "import os\n\nfrom flask import Flask\nfrom pymongo import MongoClient\nfrom pymongo.errors import PyMongoError\n\napp = Flask(__name__)\n\nclient = MongoClient(\n    \"mongo:27017\",\n    serverSelectionTimeoutMS=500,\n    socketTimeoutMS=500,\n    connectTimeoutMS=500,\n)\n\n@app.route('/')\ndef todo():\n    try:\n        client.admin.command('ismaster')\n    except PyMongoError:\n        return (\"Server not available\", 503)\n    return (\"Hello from the MongoDB client!\", 200)"
+    },
+    "path": "nginx-flask-mongo/flask/server.py",
+    "function": "todo",
+    "diagnosis": "The Flask endpoint always returns HTTP 200 because the exception handler catches all errors but returns a plain string without a status code. PyMongo is instantiated without operation timeouts, so a injected stall blocks the admin command for >2\u202fs, causing a ReadTimeout that the HTTP observer cuts off at ~1.1\u202fs, yielding a 503 response that does not originate from the application. The contract therefore is not satisfied: a 503 with body \"Server not available\" under 800\u202fms is never produced by the code.",
+    "uncertainty": "Moderate uncertainty remains about the exact cutoff behavior of the HTTP observer and whether other middleware might alter status codes, but the missing timeout configuration and status handling are clear defects.",
+    "recommendation": "1. Initialise MongoClient with explicit timeouts lower than the contract deadline, e.g., serverSelectionTimeoutMS=500, socketTimeoutMS=500, connectTimeoutMS=500 to bound both connection setup and in\u2011flight operations. 2. Import PyMongoError (or more specific NetworkTimeout) and catch it explicitly. 3. Return a Flask response tuple with status 503 when the admin command fails, preserving the required body. 4. Keep the successful path returning status 200. This satisfies the contract without altering fault\u2011injection budgets.",
+    "probe": 0,
+    "line": 12,
+    "trace": "44ea9ceadeed4bc3b82e1eb4ed55869c"
+  },
+  "verdict": "Criteria violated",
+  "usage": [
+    {
+      "role": "Plan",
+      "model": "openai/gpt-oss-120b",
+      "tokens": 1717
+    },
+    {
+      "role": "Finding",
+      "model": "openai/gpt-oss-120b",
+      "tokens": 3091
+    }
+  ],
+  "tools": [
+    "discover_services",
+    "workload",
+    "execute_approved_experiment",
+    "workload"
+  ]
+}
