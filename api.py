@@ -15,6 +15,7 @@ from sqlalchemy import (
     update,
 )
 from connected import install
+from pydantic import StrictBool
 from engine import Run, Schema
 from lab import cluster, discover, metrics, links
 
@@ -93,7 +94,7 @@ def save(r):
         c.execute(
             update(runs)
             .where(runs.c.id == r.id)
-            .values(status=r.state["status"], report=snapshot(r))
+            .values(status=r.state["status"], report={**snapshot(r), "pending":None})
         )
 
 
@@ -236,7 +237,7 @@ async def events(req: Request, id: str):
 
 class Decision(Schema):
     token: str
-    approve: bool
+    approve: StrictBool
 
 
 @app.post("/api/runs/{id}/decision")
@@ -246,7 +247,7 @@ async def decision(req: Request, id: str, d: Decision) -> dict:
     if not r or not r.pending or r.pending["token"] != d.token:
         raise HTTPException(409, "Approval expired")
     r.pending = None
-    r.event("Human decision", **d.model_dump())
+    r.event("Human decision", approve=d.approve)
     r.answer.put_nowait(d.approve)
     return {"accepted": True}
 

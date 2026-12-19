@@ -254,12 +254,238 @@ pre {
     flex-wrap: wrap;
   }
 }
-.workspace .desk {max-width:1050px;margin:5vh auto;padding:0 5% 70px}
-.workspace form,.workspace .row{display:flex;gap:12px;flex-wrap:wrap;margin:24px 0}
-.workspace input,.workspace section,.workspace details,.workspace .phase{background:#161922;border:var(--line);padding:16px;border-radius:12px;margin:16px 0}
-.workspace input{padding:10px 15px;margin:0;min-width:260px}
-.workspace summary{cursor:pointer;font-weight:600}
-.workspace p,.workspace h2{margin:10px 0}
-.workspace pre,.workspace select{max-width:100%;overflow:auto}
-.workspace .phase{background:#10121a;text-transform:capitalize}
-.workspace small{color:#b59aff;letter-spacing:2px}
+.workspace .desk {
+  max-width: 1050px;
+  margin: 5vh auto;
+  padding: 0 5% 70px;
+}
+.workspace form,
+.workspace .row {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 24px 0;
+}
+.workspace input,
+.workspace section,
+.workspace details,
+.workspace .phase {
+  background: #161922;
+  border: var(--line);
+  padding: 16px;
+  border-radius: 12px;
+  margin: 16px 0;
+}
+.workspace input {
+  padding: 10px 15px;
+  margin: 0;
+  min-width: 260px;
+}
+.workspace summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.workspace p,
+.workspace h2 {
+  margin: 10px 0;
+}
+.workspace pre,
+.workspace select {
+  max-width: 100%;
+  overflow: auto;
+}
+.workspace .phase {
+  background: #10121a;
+  text-transform: capitalize;
+}
+.workspace small {
+  color: #b59aff;
+  letter-spacing: 2px;
+}
+.workspace .desk {
+  max-width: 1160px;
+  margin-top: 4vh;
+}
+.workspace .intro h1 {
+  font-size: clamp(30px, 4vw, 46px);
+  line-height: 1.13;
+  letter-spacing: -0.04em;
+  margin: 14px 0;
+}
+.workspace .intro p {
+  font-size: 17px;
+}
+.choices,
+.phases {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+.phases {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.workspace .choices section {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 26px;
+  margin: 20px 0;
+  background: linear-gradient(135deg, #1e2030, #151720);
+}
+.workspace .choices section:first-child {
+  border-color: #564576;
+  background: linear-gradient(130deg, #2a2343, #181928);
+}
+.choices svg {
+  color: #bfabff;
+}
+.workspace .choices h2 {
+  font-size: 20px;
+  margin: 14px 0 0;
+}
+.workspace .choices p {
+  color: #bdc0cf;
+  margin: 6px 0 22px;
+}
+.choices a {
+  margin-top: auto;
+}
+.recording,
+.runbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px;
+  padding: 15px 18px;
+  border: var(--line);
+  border-radius: 10px;
+  background: #161923;
+  margin-bottom: 28px;
+}
+.recording svg {
+  margin-left: auto;
+}
+.workspace #connect {
+  font-size: 22px;
+}
+.workspace form {
+  margin: 14px 0;
+}
+.workspace input {
+  flex: 1;
+}
+.workspace .phase {
+  text-transform: none;
+  overflow-wrap: anywhere;
+}
+.workspace .phase b {
+  text-transform: capitalize;
+}
+.workspace pre {
+  margin: 14px 0;
+}
+.runbar {
+  margin-bottom: 18px;
+  font-size: 13px;
+  color: #c4c7d3;
+}
+.runbar button {
+  margin-left: auto;
+}
+.ok {
+  color: #60dabc;
+}
+.bad {
+  color: #ff9595;
+}
+.pending {
+  color: #ffca75;
+}
+aside h1 {
+  margin-bottom: 20px;
+}
+aside a {
+  margin-bottom: 18px;
+}
+.event {
+  gap: 7px;
+  padding: 12px 16px;
+  align-items: baseline;
+}
+.event small {
+  color: #a89ade;
+  font-size: 10px;
+}
+.event p,
+.event details[open] {
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
+}
+.event summary {
+  overflow-wrap: anywhere;
+  margin: 0;
+}
+.score {
+  height: 4px;
+  background: #2e3140;
+  border-radius: 4px;
+  margin: 10px 0;
+}
+.score span {
+  display: block;
+  height: 100%;
+  background: #aa90fa;
+}
+.approval {
+  background: #211f20;
+}
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+summary:focus-visible {
+  outline: 2px solid #c5a9ff;
+  outline-offset: 3px;
+}
+@media (max-width: 740px) {
+  .choices,
+  .phases {
+    display: block;
+  }
+  .workspace .choices section {
+    padding: 19px;
+  }
+  .workspace .intro p {
+    font-size: 15px;
+  }
+  .workspace input {
+    min-width: 0;
+    width: 100%;
+  }
+  .workspace form {
+    display: grid;
+  }
+  .workspace .desk {
+    margin-top: 25px;
+  }
+  .runbar {
+    gap: 7px;
+  }
+  .row {
+    overflow-wrap: anywhere;
+  }
+}
+.compare {
+  width: 100%;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.compare :is(td, th) {
+  padding: 9px 4px;
+  border-bottom: var(--line);
+}
+.compare :first-child:is(td, th) {
+  text-align: left;
+}
+.compare th {
+  color: #bda9ff;
+}

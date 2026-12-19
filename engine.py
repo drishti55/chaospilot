@@ -651,7 +651,7 @@ class Run:
                         break
                     self.pending = result["__interrupt__"][0].value
                     self.pending["token"] = result["__interrupt__"][0].id
-                    self.event("Approval required", proposal=self.pending)
+                    self.event("Approval required", proposal={k:v for k,v in self.pending.items() if k!="token"})
                     inp = Command(resume=await self.answer.get())
         except asyncio.CancelledError:
             self.state["status"] = "Cancelled"

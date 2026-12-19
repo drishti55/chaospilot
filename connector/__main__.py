@@ -134,4 +134,12 @@ async def main():
             r.raise_for_status()
 
 
-asyncio.run(main())
+if __name__ == "__main__":
+    try:
+        asyncio.run(main())
+    except (KeyboardInterrupt, EOFError):
+        print("Stopped. Check the relay before rerunning.")
+    except Exception as exc:
+        raise SystemExit(
+            f"{type(exc).__name__}. Check the policy, credentials, staging services and relay. Review any saved report before retrying."
+        ) from None

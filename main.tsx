@@ -337,7 +337,7 @@ function App() {
       warn("");
       if (r.state.status !== "Running") {
         es.close();
-        refresh();
+        refresh().catch((e) => warn(e.message));
       }
     };
     es.onerror = () => warn("Stream interrupted. Reconnecting…");
@@ -405,12 +405,46 @@ function App() {
         .slice()
         .reverse()
         .map((e: any, i: number) => (
-          <div key={i} className="row">
+          <div
+            key={run.id + "-" + (run.events.length - i)}
+            className="row event"
+          >
+            <small>
+              {e.error
+                ? "ERROR"
+                : e.call_number
+                  ? "LLM · " + e.call_number
+                  : e.result || e.parameters
+                    ? "MCP"
+                    : "EVENT " + (run.events.length - i)}
+            </small>
             <code>{e.time}s</code>
             <Raw
-              title={e.label + (e.ms != null ? " · " + e.ms + " ms" : "")}
+              title={
+                e.label +
+                (e.usage?.total_tokens != null
+                  ? " · " + e.usage.total_tokens + " tokens"
+                  : "") +
+                (e.ms != null ? " · " + e.ms + " ms" : "")
+              }
               value={e}
             />
+            {e.tools?.length > 0 && (
+              <p>Requested {e.tools.map((t: any) => t.name).join(", ")}</p>
+            )}
+            {e.result && (
+              <p>
+                {e.result.count != null
+                  ? e.result.success +
+                    "/" +
+                    e.result.count +
+                    " successful · " +
+                    e.result.p95 +
+                    " ms P95"
+                  : e.result.verdict ||
+                    Object.keys(e.result).slice(0, 5).join(" · ")}
+              </p>
+            )}
           </div>
         ))}
     </Panel>
@@ -426,8 +460,19 @@ function App() {
             {i ? "" : "Selected · "}
             {c.fault}　 {c.score}
           </b>
+          <div className="score">
+            <span
+              style={{
+                width: Math.max(0, Math.min(100, (c.score / 3) * 100)) + "%",
+              }}
+            />
+          </div>
           <h3>{c.hypothesis}</h3>
           <p>{c.reason}</p>
+          <small>
+            Gain {c.gain} · Impact {c.impact} · Uncertainty{" "}
+            {c.uncertainty.toFixed(2)} · Cost {c.cost} · Risk {c.risk}
+          </small>
           <Raw title="Expected signal & scoring inputs" value={c} />
         </article>
       ))}
@@ -467,6 +512,7 @@ function App() {
       ))}
     </Panel>
   );
+  const original = tests.at(-1)?.metrics;
   const repair = (
     <Panel title="Repair & verification">
       <article>
@@ -479,13 +525,42 @@ function App() {
             </h3>
             <p>{s.repair.reason}</p>
             <Raw title="Configuration changes" value={s.repair} />
-            {s.verification && (
-              <p>
-                {s.verification.objective} changed from {s.verification.before}{" "}
-                to {s.verification.after}. Recovery probe{" "}
-                {s.verification.metrics.recovery_ms ?? "failed"} ms. Late
-                charges {s.verification.metrics.late_charges}.
-              </p>
+            {s.verification && original && (
+              <>
+                <p>
+                  Primary measure · {s.verification.objective} ·{" "}
+                  {s.verification.before} → {s.verification.after}
+                </p>
+                <table className="compare">
+                  <thead>
+                    <tr>
+                      <th>Same fault</th>
+                      <th>Before</th>
+                      <th>Replay</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {Object.entries({
+                      success: "Successful orders",
+                      p95: "P95 (ms)",
+                      duplicates: "Duplicate charges",
+                      late_charges: "Late charges",
+                      retries: "Retries",
+                      recovery_ms: "Recovery (ms)",
+                    }).map(([field, label]) => (
+                      <tr key={field}>
+                        <td>{label}</td>
+                        <td>{original[field] ?? "Failed"}</td>
+                        <td>{s.verification.metrics[field] ?? "Failed"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <p>
+                  Four orders per test. Check side effects before accepting the
+                  result.
+                </p>
+              </>
             )}
           </>
         ) : (
@@ -499,12 +574,12 @@ function App() {
   return (
     <>
       <aside className={open ? "visibleNav" : ""}>
-        <a href="/">← Applications</a>
         <h1>
           <Orbit color="#a38aff" size={30} />
           ChaosPilot
         </h1>
-        <small>WORKSPACE</small>
+        <a href="/">← Applications</a>
+        <small>INTERACTIVE DEMO</small>
         {pages.map((n, i) => {
           const Icon = icons[i];
           return (
@@ -539,11 +614,9 @@ function App() {
             <Menu />
           </button>
           <span>Resilience lab　 /　 {pages[page]}</span>
-          <select aria-label="Environment">
-            <option>Commerce sandbox</option>
-          </select>
+          <b style={{ marginLeft: "auto" }}>Commerce sandbox</b>
           <button
-            disabled={busy}
+            disabled={busy || running}
             onClick={() =>
               running
                 ? stop()
@@ -565,7 +638,7 @@ function App() {
               <h1>{pages[page]}</h1>
               <p>
                 {page === 0
-                  ? "Discover failures. Diagnose causes. Verify improvements."
+                  ? "Start a guided investigation. Review each proposal before the sandbox changes."
                   : s.status || "Commerce sandbox"}
               </p>
             </div>
@@ -591,7 +664,28 @@ function App() {
               )}
             </div>
           </div>
-          {busy && <progress />}
+          {busy && <progress aria-label="Working" />}
+          {run && (
+            <div className="runbar" role="status">
+              <b
+                className={
+                  pending ? "pending" : s.status === "Failed" ? "bad" : "ok"
+                }
+              >
+                {pending ? "Waiting for your approval" : s.status}
+              </b>
+              <span>
+                {s.steps} steps ·{" "}
+                {run.events.filter((e: any) => e.result).length} MCP results
+              </span>
+              <span>{run.events.at(-1)?.label}</span>
+              {s.verification && (
+                <button onClick={() => go(5)}>
+                  View verdict · {s.verification.verdict} →
+                </button>
+              )}
+            </div>
+          )}
           {(error || s.error) && (
             <article role="alert">
               {error || s.error}
@@ -610,10 +704,23 @@ function App() {
                   {p.fault || p.policy}　{p.target || "order"}　{p.intensity}
                 </h3>
                 <p>
-                  {p.hypothesis} {p.reason}
+                  {p.hypothesis && (
+                    <>
+                      <strong>AI prediction · unverified</strong> {p.hypothesis}
+                      <br />
+                    </>
+                  )}{" "}
+                  {p.reason}
                 </p>
                 <p>
-                  {p.expected} {p.limits}
+                  {p.expected}{" "}
+                  {p.limits && (
+                    <>
+                      <br />
+                      <strong>Enforced limits · {p.intensity}</strong> ·{" "}
+                      {p.limits}
+                    </>
+                  )}
                 </p>
                 {p.changes && (
                   <>
@@ -741,8 +848,8 @@ function App() {
                   3 experiments · 20 model requests · 10 minutes including
                   approvals
                   <p>
-                    Reset ends the current sandbox and preserves history.
-                    Finished runs roll back automatically.
+                    Stop cancels the current run. Reset clears the view and
+                    preserves history. Finished runs roll back automatically.
                   </p>
                 </article>
               </Panel>,
@@ -752,4 +859,6 @@ function App() {
     </>
   );
 }
-createRoot(document.getElementById("root")!).render(new URLSearchParams(location.search).has("demo") ? <App /> : <Workspace />);
+createRoot(document.getElementById("root")!).render(
+  new URLSearchParams(location.search).has("demo") ? <App /> : <Workspace />,
+);

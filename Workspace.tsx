@@ -1,6 +1,13 @@
 import React, { useState, useEffect } from "react";
 import { ReactFlow, Background, Controls, MarkerType } from "@xyflow/react";
-import { Orbit, Plus, RefreshCw } from "lucide-react";
+import {
+  Orbit,
+  Plus,
+  RefreshCw,
+  Play,
+  Network,
+  ArrowUpRight,
+} from "lucide-react";
 
 async function request(path = "", body?: object) {
   const r = await fetch(
@@ -90,25 +97,39 @@ export default function Workspace() {
     [index, pick] = useState(0),
     [key, setKey] = useState<any>(),
     [err, error] = useState(""),
+    [loading, load] = useState(true),
+    [saving, save] = useState(false),
+    [copied, copy] = useState(false),
     [tick, refresh] = useState(0);
   useEffect(() => {
+    load(true);
+    error("");
     request()
       .then((a) => {
         setApps(a);
         select(a[0]?.id || "");
       })
-      .catch((e) => error(e.message));
+      .catch((e) => error(e.message))
+      .finally(() => load(false));
   }, []);
   useEffect(() => {
     let current = true;
     setRows([]);
     pick(0);
-    if (id)
+    if (id) {
+      load(true);
+      error("");
       request("/" + id)
         .then((r) => {
           if (current) setRows(r);
         })
-        .catch((e) => error(e.message));
+        .catch((e) => {
+          if (current) error(e.message);
+        })
+        .finally(() => {
+          if (current) load(false);
+        });
+    }
     return () => {
       current = false;
     };
@@ -118,21 +139,78 @@ export default function Workspace() {
     <div className="workspace">
       <nav>
         <Orbit color="#b197ff" /> <b>ChaosPilot</b>
-        <span style={{ flex: 1 }} /> <a href="?demo">Open e-commerce demo ↗</a>
+        <span style={{ flex: 1 }} />{" "}
+        <a
+          href="https://github.com/drishti55/chaospilot"
+          target="_blank"
+          rel="noreferrer"
+        >
+          Source <ArrowUpRight size={15} />
+        </a>
       </nav>
       <div className="desk">
-        <small>STAGING · DOCKER COMPOSE</small>
-        <h1>Applications</h1>
-        <p>
-          Connect a dedicated staging deployment. Approve experiments locally
-          and publish evidence here.
-        </p>
+        <div className="intro">
+          <small>RESILIENCE INVESTIGATIONS</small>
+          <h1>What happens when a dependency fails?</h1>
+          <p>
+            Test a failure, follow the evidence and replay the same conditions
+            to check a repair.
+          </p>
+        </div>
+        <div className="choices">
+          <section>
+            <Play size={22} />
+            <h2>Explore the checkout sandbox</h2>
+            <p>
+              Watch three AI roles plan and investigate a fault. You approve the
+              experiment and repair. No setup or API key.
+            </p>
+            <a className="primary" href="?demo">
+              Try Interactive Demo →
+            </a>
+          </section>
+          <section>
+            <Network size={22} />
+            <h2>Investigate your own services</h2>
+            <p>
+              Use a dedicated Docker Compose staging stack. Keep execution and
+              approvals on your machine.
+            </p>
+            <a
+              href="#connect"
+              onClick={() => document.getElementById("appname")?.focus()}
+            >
+              Connect an Application →
+            </a>
+          </section>
+        </div>
+        <a
+          className="recording"
+          href="https://github.com/drishti55/chaospilot/blob/36d90c5/case-study/RESULTS.md"
+          target="_blank"
+          rel="noreferrer"
+        >
+          <small>RECORDED CASE STUDY</small>
+          <b>Flask + MongoDB</b> Timely 503 responses under stall · 0/3 → 3/3{" "}
+          <ArrowUpRight size={16} />
+        </a>
+        <h2 id="connect">Staging applications</h2>
+        {loading && <p role="status">Loading workspace…</p>}
+        {!loading && !apps.length && !err && (
+          <p>
+            Register your first application to get a connector token and setup
+            instructions.
+          </p>
+        )}
         <form
           onSubmit={async (e) => {
             e.preventDefault();
             const form = e.currentTarget;
             const name = String(new FormData(form).get("name")).trim();
-            if (!name) return;
+            if (!name || saving) return;
+            save(true);
+            error("");
+            copy(false);
             try {
               const k = await request("", { name });
               setApps((old) => [...old, { id: k.id, name }]);
@@ -141,21 +219,32 @@ export default function Workspace() {
               form.reset();
             } catch (e) {
               error(String(e));
+            } finally {
+              save(false);
             }
           }}
         >
           <input
+            id="appname"
             required
             maxLength={80}
             placeholder="Application name"
             aria-label="Application name"
             name="name"
           />
-          <button className="primary">
-            <Plus size={16} /> Register application
+          <button disabled={loading || saving} className="primary">
+            <Plus size={16} />{" "}
+            {saving ? "Registering…" : "Register application"}
           </button>
         </form>
-        {err && <p role="alert">{err}</p>}
+        {err && (
+          <div role="alert">
+            {err}{" "}
+            <button onClick={() => location.reload()}>
+              Retry loading workspace
+            </button>
+          </div>
+        )}
         {id && (
           <>
             <div className="row">
@@ -174,6 +263,12 @@ export default function Workspace() {
                 <RefreshCw size={14} /> Refresh history
               </button>
             </div>
+            {!data && !loading && !err && (
+              <p>
+                No published reports yet. Follow the steps below, then refresh
+                history.
+              </p>
+            )}
             <details open={!data}>
               <summary>Connect your staging environment</summary>
               <p>
@@ -202,9 +297,18 @@ python -m connector.setup /absolute/path/to/compose.yaml`}</pre>
               </p>
               {key?.id === id && (
                 <button
-                  onClick={() => navigator.clipboard.writeText(key.token)}
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(key.token);
+                      copy(true);
+                    } catch {
+                      error(
+                        "Clipboard unavailable. Allow clipboard access and try again.",
+                      );
+                    }
+                  }}
                 >
-                  Copy connector token
+                  {copied ? "Token copied" : "Copy connector token"}
                 </button>
               )}
               <p>
@@ -225,8 +329,8 @@ python -m connector.setup /absolute/path/to/compose.yaml`}</pre>
             {data && (
               <>
                 <h2>
-                  {data.project} · Last reported{" "}
-                  {new Date(rows[0].created).toLocaleString()}
+                  {data.project} · Recorded{" "}
+                  {new Date(rows[index].created).toLocaleString()}
                 </h2>
                 <select
                   aria-label="Investigation history"
@@ -241,7 +345,9 @@ python -m connector.setup /absolute/path/to/compose.yaml`}</pre>
                   ))}
                 </select>
                 <section>
-                  <small>INVESTIGATION</small>
+                  <small>
+                    PUBLISHED REPORT · {data.plan?.fault || "BASELINE"}
+                  </small>
                   <h1>{data.verdict}</h1>
                   {data.replay_of && (
                     <p>
@@ -251,22 +357,43 @@ python -m connector.setup /absolute/path/to/compose.yaml`}</pre>
                     </p>
                   )}
                   <p>{data.plan?.hypothesis}</p>
-                  {["baseline", "experiment", "recovery"].map(
-                    (k) =>
-                      data[k] && (
-                        <div className="phase" key={k}>
-                          <b>
-                            {k} · {data[k].passed}/{data[k].total} passed
-                          </b>
-                          {data[k].rows.map((r: any, i: number) => (
-                            <p key={i}>
-                              {data.topology.probes[i].path} ·{" "}
-                              {r.status ?? r.error} · {r.ms} ms ·{" "}
-                              {r.passed ? "Pass" : "Fail"}
-                            </p>
-                          ))}
-                        </div>
-                      ),
+                  <div className="phases">
+                    {["baseline", "experiment", "recovery"].map(
+                      (k) =>
+                        data[k] && (
+                          <div className="phase" key={k}>
+                            <b>
+                              {k} · {data[k].passed}/{data[k].total} passed
+                            </b>
+                            {data[k].rows.map((r: any, i: number) => (
+                              <p key={i}>
+                                {data.topology.probes[i].path} ·{" "}
+                                {r.status ?? r.error} · {r.ms} ms ·{" "}
+                                <strong className={r.passed ? "ok" : "bad"}>
+                                  {r.passed ? "Pass" : "Fail"}
+                                </strong>
+                              </p>
+                            ))}
+                          </div>
+                        ),
+                    )}
+                  </div>
+                  {data.usage?.length > 0 && (
+                    <details>
+                      <summary>Model and MCP calls</summary>
+                      {data.usage.map((u: any, i: number) => (
+                        <p key={i}>
+                          {u.role} · {u.tokens ?? "unreported"} tokens ·{" "}
+                          {u.ms != null ? u.ms + " ms" : "timing unavailable"}{" "}
+                          {u.error}
+                        </p>
+                      ))}
+                      {data.calls?.map((c: any, i: number) => (
+                        <p key={i}>
+                          {c.tool} · {c.ms} ms {c.error}
+                        </p>
+                      ))}
+                    </details>
                   )}
                   {data.finding && (
                     <>
@@ -280,7 +407,11 @@ python -m connector.setup /absolute/path/to/compose.yaml`}</pre>
                           {data.finding.function}
                         </code>
                       )}
-                      <p>{data.finding.recommendation}</p>
+                      <h3>Suggested repair · manual review</h3>
+                      <p>
+                        {data.finding.recommendation ||
+                          "No recommendation available."}
+                      </p>
                     </>
                   )}
                 </section>

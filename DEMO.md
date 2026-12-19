@@ -1,60 +1,56 @@
-# ChaosPilot · Four-minute face-cam walkthrough
+# Four-minute face-cam demo
 
-**Before recording** — Keep your camera visible in a corner. Open the [interactive demo](https://chaospilot-production-b97cffab.up.railway.app/?demo), [recorded checkout results](README.md#final-browser-check), [upstream route](https://github.com/docker/awesome-compose/blob/2fee7d3e736cd8a6576bdbc8ac8b85508b5f5959/nginx-flask-mongo/flask/server.py#L9-L17), [baseline](case-study/baseline.json), [patch](case-study/proposal.patch) and [results](case-study/RESULTS.md) in separate tabs. Use the saved measurements throughout. The screen cues leave time for clicks and pauses.
+Keep your face visible from the first frame through the last. Pin the camera away from approval controls. Open the [workspace](https://chaospilot-production-b97cffab.up.railway.app), [Run.consume and MCP tools](engine.py), [recorded results](case-study/RESULTS.md) and [reviewed diff](case-study/proposal.patch) before recording. Keep a completed run in the same browser session as a backup. Hide secrets and notifications. Replace bracketed cues with the values on screen. The recording must last 2–5 minutes. Verify playback while signed out, with Drive sharing set to Anyone with the link, Viewer.
 
-## 0:00–0:25 · Face camera
+## 0:00–0:25 · Introduce yourself and click Try Interactive Demo
 
-Hi, I’m Drishti. If I showed you a checkout that responds three times faster, would you ship it? I’d want to know whether the order actually went through and whether the customer got charged.
+Hi, I’m Drishti, a final-year computer science student. Imagine checkout starts responding three times faster, but the payment still goes through after the customer sees an error. Would you ship that change?
 
-That’s the question behind ChaosPilot. When a dependency fails, how do we tell whether a proposed fix actually helps?
+I built ChaosPilot to help developers answer that question by testing a failure, reviewing the evidence and repeating the test after a change.
 
-## 0:25–0:55 · Share the interactive demo and open System topology
+## 0:25–0:55 · Click Start Resilience Investigation and open an analyst event
 
-This is the checkout sandbox. The gateway calls the order service. It checks the user and inventory before it calls payments.
+This sandbox sends real HTTP requests through five services. The orders and payments are synthetic. You can try this without installing anything.
 
-Those are real HTTP calls using synthetic orders. If payments slow down, how long should checkout wait?
+The timeline is updating as the investigation runs. Here’s the read tool the model picked, [tool name]. If I open the matching result, I can see [one actual field]. The model call also shows its timing and reported token usage.
 
-## 0:55–1:30 · Switch to the recorded checkout table and point to the three columns
+## 0:55–1:25 · Show Competing hypotheses and approve the displayed experiment
 
-Here’s a completed investigation. We added a 320 millisecond delay to payments. The proposed repair shortened the order service’s deadline to 90 milliseconds. The experiment and the change each needed approval.
+The analyst proposed several explanations. This one predicts [brief prediction]. The backend ranks the tests using expected information, impact and uncertainty, with penalties for cost and risk. Those estimates can be wrong.
 
-Response time dropped from 335 milliseconds to 113. All four checkouts failed, and all four payments still completed. The order service stopped waiting. The payment service kept working.
+Here’s the actual fault, [name and intensity]. I’m approving this experiment once. I can stop the run here if I need to.
 
-I wouldn’t ship that change on its own.
+## 1:25–1:55 · Show Findings, then review the next gate
 
-## 1:30–2:00 · Show the upstream repository and highlight todo()
+The investigator compares the baseline and the fault traces. This request shows [observed result]. If the evidence is weak, the graph can ask for another experiment.
 
-Next I tried an app I didn’t write. I ran a pinned copy of Docker’s Flask and MongoDB example in staging.
+Now the engineer is proposing [policy]. Here’s exactly what changes. I’ll approve that separately so the sandbox can replay the fault. On a customer system the connector leaves deployment to the operator.
 
-This route checks MongoDB before it returns a greeting. If the check throws an exception, the handler returns a message saying the server isn’t available. There’s no error status here, so Flask would still send a 200.
+## 1:55–2:30 · Show Run.consume and execute_approved_experiment in engine.py
 
-## 2:00–2:35 · Show the baseline plan, then the experiment row
+Here’s a small piece of code I’d like to show you. This tool calls consume before it runs anything. The stored approval has to match both the action and the selected fault. Otherwise Python raises an error. Then it clears the grant, so the same permission can’t be reused.
 
-Before testing, I set a rule. If MongoDB stalls, the caller should get a clear 503 within 800 milliseconds. When the database is healthy, the original greeting must stay exactly the same.
+I could have relied on the model prompt to ask for permission. I chose a backend check because a mistaken model response shouldn’t authorize an experiment.
 
-Groq considered delaying a new connection. But this app reuses connections, so that test could miss the problem. It chose to stall traffic on the existing connection for two seconds.
+## 2:30–3:00 · Return to Repair & verification
 
-LangGraph coordinated the steps. The connector ran the approved test through MCP tools. Here’s the actual result. The client gave up after about a second.
+The verdict here is [verdict]. The main measurement changed from [before] to [after]. I also check successful orders and late charges because a better response time can hide a worse customer outcome.
 
-## 2:35–3:10 · Show the approved diff
+In one recorded deadline test, P95 dropped from 335 to 113 milliseconds. All four orders failed and four payments completed late. I wouldn’t ship that deadline change alone.
 
-Groq first suggested limiting how long the driver spends choosing a server. But what if the driver had already chosen one and was waiting for a reply?
+## 3:00–3:40 · Switch to the recorded external results and patch
 
-After feedback, Groq generated this patch. It sets separate limits for selecting a server, connecting and waiting on the socket. It also returns a 503 when the database driver reports an error.
+Here’s a separate staging investigation using Docker’s Flask and MongoDB example. We stalled a database connection for two seconds. All three original requests timed out at the observer.
 
-Once I had approval, I applied that exact patch only to the disposable copy.
+I used AI to help write and review the repair. Its first suggestion limited how long the driver spent choosing a server. That missed a connection already waiting for a reply. After review, the approved patch also bounded socket waits and returned a clear 503.
 
-## 3:10–3:45 · Show the replay table and normal controls
+We applied it only to a disposable copy. All three replays returned the expected error within 510 milliseconds, and five normal greetings stayed identical.
 
-We kept the same fault, the same request and the same 800 millisecond limit. The original missed the deadline three times. After the patch, all three requests returned the expected 503. The slowest took 509 milliseconds.
+## 3:40–4:00 · Face camera
 
-All five normal checks returned the exact same greeting. Recovery was a little slower, so I’ve included that too.
+That’s a faster, clearer failure. The database was still unavailable. Separate timeouts can add up, so these trials don’t guarantee an 800 millisecond deadline. What I can defend is the original observation, the reviewed change and the result of testing it under the same conditions.
 
-The database was still unavailable. The caller just got a clear answer sooner.
-
-## 3:45–4:00 · Return to face camera
-
-Those timeout limits can add up, so three passes don’t guarantee a deadline. What I can show you is the original failure, the reviewed change and the evidence from replaying it. That’s ChaosPilot.
+**If the run differs** — Approve each additional proposal only after reading it. If the provider is slow, show the live retry event and say “I’m switching to a completed run from this browser to show verification.” Use a second tab for History if the run is active. Stop the active run before switching reports. Never present a recorded result as live.
 
 ## Interview preparation for the checkout sandbox
 
