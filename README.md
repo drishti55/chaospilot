@@ -118,7 +118,7 @@ Use SQLite by default or set DATABASE_URL for PostgreSQL. The hosted service use
 
 Run `.venv/bin/python -m pytest -q test_app.py` for the existing scripted graph, HTTP, permission and session checks. They require loopback sockets. Use `npm run build` to type-check and bundle. For a live check try the hosted steps above, inspect a result and stop a second run.
 
-Each unified run tests one selected fault with an optional approved managed replay. Quotas, provider failures and browser session loss can interrupt work. Saved reports are history, not cross-session model memory. The dashboard is not an enterprise identity system. Review staging logs before sharing. Instruction isolation and tool restrictions reduce prompt-injection risk but cannot guarantee correct model advice.
+Each unified run tests one selected fault with an optional approved managed replay. Quotas, provider failures and browser session loss can interrupt work. The planner retrieves up to three completed reports through MCP for the same browser session, application, objective and connector policy. It receives a short prior finding, fault, outcome and available repair verdict as untrusted hints. A fresh baseline and new approvals are required. A different session cookie has separate history. The dashboard is not an enterprise identity system. Review staging logs before sharing. The planner treats retrieved text as untrusted data. The backend restricts model calls to allowed reads and validates structured responses before use. Write tools require scoped authorization. Credential-pattern checks cover recognizable formats only. Embedded instructions can still influence model advice, so review the evidence before approving any action.
 
 ## AI-assisted development
 

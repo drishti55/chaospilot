@@ -333,8 +333,13 @@ class Run:
                 "list_experiments",
             )
         ]
+        parameters = {
+            r["function"]["name"]: r["function"]["parameters"].get("properties", {})
+            for r in reads
+        }
         for stage in range(2):
             options = reads if not stage else [schema]
+            allowed = {schema.__name__} if stage else set(parameters)
             for attempt in range(3):
                 self.calls += 1
                 if self.calls > 20:
@@ -350,14 +355,22 @@ class Run:
                         model=os.getenv("MODEL", "openai/gpt-oss-120b"),
                         call_number=self.calls,
                         ms=int((now() - t) * 1000),
-                        tools=response.tool_calls,
+                        tools=[
+                            dict(name=c["name"] if c["name"] in allowed else "Rejected")
+                            for c in response.tool_calls[:1]
+                        ],
                     )
+                    if getattr(response, "invalid_tool_calls", None):
+                        raise ValueError("Malformed tool call")
                     (call,) = response.tool_calls
                     if stage:
                         if call["name"] != schema.__name__:
                             raise ValueError()
                         return schema.model_validate(call["args"]).model_dump()
-                    if call["name"] not in [r["function"]["name"] for r in reads]:
+                    if (
+                        call["name"] not in allowed
+                        or not call["args"].keys() <= parameters[call["name"]].keys()
+                    ):
                         raise ValueError()
                     info = await self.tool(call["name"], **call["args"])
                     messages.extend(

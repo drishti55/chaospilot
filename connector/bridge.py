@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+import re
 import hashlib
 import secrets
 import time
@@ -34,6 +35,10 @@ class Inventory(Strict):
 
     @model_validator(mode="after")
     def check(self):
+        if any(
+            not re.fullmatch(r"[A-Za-z0-9_.-]{1,255}", name) for name in self.services
+        ):
+            raise ValueError("Invalid Compose service name")
         if self.target not in self.services or any(
             e.source not in self.services or e.target not in self.services
             for e in self.edges
@@ -49,7 +54,7 @@ class Reading(Strict):
     trace: str = Field(pattern=r"^[0-9a-f]{32}$")
     correct: bool
     passed: bool
-    error: str | None = None
+    error: str | None = Field(default=None, pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,79}$")
 
 
 class Result(Strict):

@@ -151,6 +151,29 @@ async def history(req: Request, application: str | None = None) -> list[dict]:
         ]
 
 
+def recent_findings(owner, application, objective, scope):
+    state = runs.c.report["state"]
+    query = (
+        select(
+            state["plan"]["fault"].as_string().label("fault"),
+            state["finding"]["cause"].as_string().label("cause"),
+            state["outcome"].as_string().label("outcome"),
+            state["verification"]["verdict"].as_string().label("repair_verdict"),
+        )
+        .where(
+            runs.c.owner == owner,
+            runs.c.status == "Completed",
+            state["application"].as_string() == application,
+            state["objective"].as_string() == objective,
+            state["topology"]["scope"].as_string() == scope,
+        )
+        .order_by(runs.c.created.desc(), runs.c.id.desc())
+        .limit(3)
+    )
+    with db.connect() as c:
+        return [dict(row) for row in c.execute(query).mappings()]
+
+
 @app.post("/api/runs", response_model=Created)
 async def start(
     req: Request,
@@ -206,7 +229,16 @@ async def start(
             if application == "parcel"
             else bridge.connections[application]
         )
-        r = Investigation(id, save, application, adapter, info["topology"], objective)
+        scope = info["topology"].get("scope")
+        r = Investigation(
+            id,
+            save,
+            application,
+            adapter,
+            info["topology"],
+            objective,
+            history=lambda: recent_findings(owner, application, objective, scope),
+        )
         if prior:
             r.prior = prior
             r.state.update(
