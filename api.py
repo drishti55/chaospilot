@@ -14,6 +14,7 @@ from sqlalchemy import (
     select,
     update,
 )
+from connected import install
 from engine import Run, Schema
 from lab import cluster, discover, metrics, links
 
@@ -295,6 +296,8 @@ async def findings(req: Request, id: str) -> list[dict]:
 async def verification(req: Request, id: str) -> dict:
     return read(req, id)["state"].get("verification", {})
 
+
+install(app, meta, db)
 
 if os.path.isdir("dist"):
     app.mount("/", StaticFiles(directory="dist", html=True))

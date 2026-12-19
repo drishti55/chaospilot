@@ -254,3 +254,12 @@ pre {
     flex-wrap: wrap;
   }
 }
+.workspace .desk {max-width:1050px;margin:5vh auto;padding:0 5% 70px}
+.workspace form,.workspace .row{display:flex;gap:12px;flex-wrap:wrap;margin:24px 0}
+.workspace input,.workspace section,.workspace details,.workspace .phase{background:#161922;border:var(--line);padding:16px;border-radius:12px;margin:16px 0}
+.workspace input{padding:10px 15px;margin:0;min-width:260px}
+.workspace summary{cursor:pointer;font-weight:600}
+.workspace p,.workspace h2{margin:10px 0}
+.workspace pre,.workspace select{max-width:100%;overflow:auto}
+.workspace .phase{background:#10121a;text-transform:capitalize}
+.workspace small{color:#b59aff;letter-spacing:2px}

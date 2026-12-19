@@ -1,0 +1,64 @@
+{
+  "name": "cpfixture2",
+  "services": {
+    "cache": {
+      "image": "${FIXTURE_IMAGE:-python:3.11-slim}",
+      "labels": {
+        "chaospilot.environment": "staging"
+      },
+      "volumes": [
+        "./site.py:/tmp/service.py:ro"
+      ],
+      "command": [
+        "python",
+        "/tmp/service.py"
+      ]
+    },
+    "relay": {
+      "image": "${FIXTURE_IMAGE:-python:3.11-slim}",
+      "labels": {
+        "chaospilot.environment": "staging"
+      },
+      "volumes": [
+        "../relay.py:/tmp/service.py:ro"
+      ],
+      "command": [
+        "python",
+        "/tmp/service.py"
+      ],
+      "environment": {
+        "RELAY_TOKEN": "${RELAY_TOKEN:?required}",
+        "ENVIRONMENT": "staging",
+        "UPSTREAM": "cache:8000"
+      },
+      "ports": [
+        "127.0.0.1:18721:8081"
+      ],
+      "depends_on": [
+        "cache"
+      ]
+    },
+    "frontend": {
+      "image": "${FIXTURE_IMAGE:-python:3.11-slim}",
+      "labels": {
+        "chaospilot.environment": "staging"
+      },
+      "volumes": [
+        "./site.py:/tmp/service.py:ro"
+      ],
+      "command": [
+        "python",
+        "/tmp/service.py"
+      ],
+      "environment": {
+        "BACKEND": "http://relay:8080/items"
+      },
+      "ports": [
+        "127.0.0.1:18720:8000"
+      ],
+      "depends_on": [
+        "relay"
+      ]
+    }
+  }
+}

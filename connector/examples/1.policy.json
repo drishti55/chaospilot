@@ -1,0 +1,37 @@
+{
+  "environment": "staging",
+  "project": "cpfixture1",
+  "services": [
+    "catalog",
+    "relay"
+  ],
+  "target": "catalog",
+  "relay": "relay",
+  "control": "http://127.0.0.1:18711",
+  "source": null,
+  "faults": [
+    "disconnect",
+    "latency"
+  ],
+  "log_services": [
+    "catalog"
+  ],
+  "probes": [
+    {
+      "service": "relay",
+      "url": "http://127.0.0.1:18710/items",
+      "equals": {
+        "available": true
+      },
+      "max_ms": 250
+    },
+    {
+      "service": "relay",
+      "url": "http://127.0.0.1:18710/health",
+      "kind": "health",
+      "equals": {
+        "ready": true
+      }
+    }
+  ]
+}

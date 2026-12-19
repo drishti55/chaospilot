@@ -1,5 +1,9 @@
 # ChaosPilot
 
+Start with the [Docker Compose staging connector](CONNECTOR.md) to investigate your own application. The local dashboard opens the application workspace. Use `/?demo` for the original synthetic lab. The hosted verification records below describe the earlier demo release.
+
+## Synthetic lab and prior deployment
+
 [Open the Railway demo](https://chaospilot-production-b97cffab.up.railway.app) · [Public repository](https://github.com/drishti55/chaospilot)
 
 Discover failures. Diagnose causes. Verify improvements.

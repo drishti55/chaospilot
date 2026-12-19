@@ -1,0 +1,43 @@
+{
+  "name": "cpfixture1",
+  "services": {
+    "catalog": {
+      "image": "${FIXTURE_IMAGE:-python:3.11-slim}",
+      "labels": {
+        "chaospilot.environment": "staging"
+      },
+      "volumes": [
+        "./site.py:/tmp/service.py:ro"
+      ],
+      "command": [
+        "python",
+        "/tmp/service.py"
+      ]
+    },
+    "relay": {
+      "image": "${FIXTURE_IMAGE:-python:3.11-slim}",
+      "labels": {
+        "chaospilot.environment": "staging"
+      },
+      "volumes": [
+        "../relay.py:/tmp/service.py:ro"
+      ],
+      "command": [
+        "python",
+        "/tmp/service.py"
+      ],
+      "environment": {
+        "RELAY_TOKEN": "${RELAY_TOKEN:?required}",
+        "ENVIRONMENT": "staging",
+        "UPSTREAM": "catalog:8000"
+      },
+      "ports": [
+        "127.0.0.1:18711:8081",
+        "127.0.0.1:18710:8080"
+      ],
+      "depends_on": [
+        "catalog"
+      ]
+    }
+  }
+}

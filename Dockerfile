@@ -2,14 +2,16 @@ FROM node:22-bookworm-slim AS frontend
 WORKDIR /src
 COPY package*.json ./
 RUN npm ci
-COPY index.html main.tsx style.css vite.config.mjs tsconfig.json ./
+COPY index.html main.tsx Workspace.tsx style.css vite.config.mjs tsconfig.json ./
 RUN npm run build
 
 FROM python:3.11-slim
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt && useradd -m pilot && chown pilot /app
-COPY api.py engine.py lab.py ./
+COPY api.py engine.py lab.py connected.py ./
+COPY CONNECTOR.md ./
+COPY connector ./connector
 COPY --from=frontend /src/dist dist
 USER pilot
 ENV PORT=8090 PYTHONUNBUFFERED=1

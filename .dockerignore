@@ -14,3 +14,8 @@ dist/
 *.pem
 *.key
 .railway/
+staging-*.json
+staging-*.patch
+
+staging.json
+pilot.override.yaml

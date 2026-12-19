@@ -1,0 +1,38 @@
+{
+  "environment": "staging",
+  "project": "cpfixture2",
+  "services": [
+    "cache",
+    "relay",
+    "frontend"
+  ],
+  "target": "cache",
+  "relay": "relay",
+  "control": "http://127.0.0.1:18721",
+  "source": "frontend",
+  "faults": [
+    "dependency",
+    "latency"
+  ],
+  "log_services": [
+    "cache"
+  ],
+  "probes": [
+    {
+      "service": "frontend",
+      "url": "http://127.0.0.1:18720/items",
+      "equals": {
+        "available": true
+      },
+      "max_ms": 250
+    },
+    {
+      "service": "frontend",
+      "url": "http://127.0.0.1:18720/health",
+      "kind": "health",
+      "equals": {
+        "ready": true
+      }
+    }
+  ]
+}
