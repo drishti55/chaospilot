@@ -840,7 +840,6 @@ python -m connector.setup /absolute/path/to/compose.yaml`}</pre>
           <b>Flask + MongoDB</b> Timely 503 responses under stall · 0/3 → 3/3{" "}
           <ArrowUpRight size={16} />
         </a>
-        <a href="?demo">Previous checkout sandbox</a>{" "}
       </div>
     </div>
   );
