@@ -932,9 +932,9 @@ function Desk({ app, page, go, token, saveToken, children }: any) {
                   onChange={(e) => writeRequest(e.target.value)}
                 />
                 <small>
-                  Describe one scenario in English or Hinglish. Your text goes
-                  to the AI and is saved in the report. Leave out passwords and
-                  tokens.
+                  List one or more tests in English or Hinglish. Approve each
+                  separately. Your text goes to the AI and is saved in the
+                  report. Leave out passwords and tokens.
                 </small>
                 <p>
                   Available for {t.target} · {list.map(name).join(" · ")}
@@ -1158,6 +1158,11 @@ function Desk({ app, page, go, token, saveToken, children }: any) {
                 <div className="request-box">
                   <b>Your request</b>
                   <span>{s.request_text}</span>
+                  {s.excluded && (
+                    <span>
+                      <b>Outside this test plan</b> · {s.excluded}
+                    </span>
+                  )}
                   {s.clarification && (
                     <>
                       <strong>No matching test ran</strong>
@@ -1227,15 +1232,15 @@ function Desk({ app, page, go, token, saveToken, children }: any) {
                   })}
                 </ol>
               )}
-              {run.events.some((e) => e.call_number) && (
+              {run.events.some((e) => e.call_number && e.model) && (
                 <details>
                   <summary>
                     AI activity ·{" "}
-                    {run.events.filter((e) => e.call_number).length} model
-                    responses
+                    {run.events.filter((e) => e.call_number && e.model).length}{" "}
+                    model responses
                   </summary>
                   {run.events
-                    .filter((e) => e.call_number)
+                    .filter((e) => e.call_number && e.model)
                     .map((e) => (
                       <div className="line" key={e.call_number}>
                         <b>{e.label}</b>
@@ -1315,7 +1320,10 @@ function Desk({ app, page, go, token, saveToken, children }: any) {
                   {run.events
                     .filter(
                       (e) =>
-                        !e.call_number && !e.parameters && !e.result && !e.job,
+                        (!e.call_number || !e.model) &&
+                        !e.parameters &&
+                        !e.result &&
+                        !e.job,
                     )
                     .map((e, i) => (
                       <small key={i}>
@@ -1361,8 +1369,9 @@ function Desk({ app, page, go, token, saveToken, children }: any) {
                       }
                     />
                     <small>
-                      Write the full request. We’ll check normal responses again
-                      and ask for fresh approval.
+                      Replace the remaining tests. Finished tests stay saved.
+                      We’ll check normal responses again and ask for fresh
+                      approval.
                     </small>
                     <div className="row">
                       <button

@@ -657,7 +657,8 @@ def test_setup_scoped_services_and_multiple_checks(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize(
-    "action", ["approve", "reject", "change", "unsupported", "ambiguous"]
+    "action",
+    ["approve", "reject", "change", "unsupported", "ambiguous", "mixed", "edit_second"],
 )
 def test_described_plan(action):
     import json
@@ -684,7 +685,11 @@ def test_described_plan(action):
             lambda _: None,
             "app",
             Adapter(),
-            dict(faults=["latency", "disconnect"]),
+            dict(
+                faults=["latency", "dependency", "stall"]
+                if action == "mixed"
+                else ["latency", "disconnect"]
+            ),
             "availability",
             mode="describe",
         )
@@ -694,10 +699,26 @@ def test_described_plan(action):
             if schema is TestIntent:
                 text = json.loads(messages[1][1])["requested_test"]
                 f = "disconnect" if text == "drop connection" else "latency"
-                return dict(
-                    fault={"unsupported": "stall", "ambiguous": None}.get(action, f),
-                    reason="Test explanation",
-                )
+                faults = {
+                    "unsupported": ["stall"],
+                    "ambiguous": [],
+                    "mixed": [
+                        "latency",
+                        "dependency",
+                        "stall",
+                        "disconnect",
+                        "latency",
+                    ],
+                    "edit_second": ["latency", "disconnect"],
+                }.get(action, [f])
+                return schema.model_validate(
+                    dict(
+                        tests=[
+                            dict(fault=x, reason="Test explanation") for x in faults
+                        ],
+                        unsupported="Wi-Fi unavailable" if action == "mixed" else None,
+                    )
+                ).model_dump()
             return dict(policy="manual", cause="ok")
 
         run.decide = decide
@@ -708,9 +729,11 @@ def test_described_plan(action):
                 token = run.pending["token"]
                 assert token not in tokens
                 tokens.add(token)
-                assert all(c is None for c in calls)
+                assert len([c for c in calls if c]) == len(run.state["results"])
                 run.pending = None
-                if action == "change" and len(tokens) == 1:
+                if (action == "change" and len(tokens) == 1) or (
+                    action == "edit_second" and len(tokens) == 2
+                ):
                     run.answer.put_nowait({"revision": "drop connection"})
                 else:
                     run.answer.put_nowait(action != "reject")
@@ -719,6 +742,16 @@ def test_described_plan(action):
         if action in ("ambiguous", "unsupported"):
             assert not tokens and run.state["clarification"]
             assert calls == [None]
+        elif action in ("mixed", "edit_second"):
+            assert run.state["status"] == "Completed"
+            assert len(tokens) == 3
+            assert [c for c in calls if c] == (
+                ["latency", "dependency", "stall"]
+                if action == "mixed"
+                else ["latency", "disconnect"]
+            )
+            if action == "mixed":
+                assert run.state["excluded"] == "Wi-Fi unavailable"
         elif action == "reject":
             assert run.state["status"] == "Rejected" and calls == [None]
         else:
