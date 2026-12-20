@@ -129,7 +129,7 @@ export default function Home() {
           </button>
           <a href="#/applications/website">Website check</a>
           <a href="#/history">Test history</a>
-          <a className="cp-cta" href="#/overview">
+          <a className="cp-cta" href="#/workspace">
             Open workspace <ArrowUpRight />
           </a>
         </div>

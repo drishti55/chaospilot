@@ -166,6 +166,7 @@ const paths = [
 function route() {
   if (!location.hash || location.hash === "#/home")
     return { page: -1, tab: undefined };
+  if (location.hash === "#/workspace") return { page: -2, tab: undefined };
   const [slug, tab] = location.hash.slice(2).split("/");
   return { page: Math.max(0, paths.indexOf(slug)), tab };
 }
@@ -381,14 +382,17 @@ function Setup({ name, id, token, online, rotate, busy }: any) {
 }
 export default function Workspace() {
   const [apps, setApps] = useState([{ id: "parcel", name: "ParcelFlow" }]),
-    [id, pick] = useState("parcel"),
+    [id, pick] = useState(""),
+    [loading, setLoading] = useState(true),
     [{ page, tab }, navigate] = useState(route),
     [keys, save] = useState({}),
     [error, warn] = useState(""),
     [busy, wait] = useState(false);
   useEffect(() => {
     const sync = () => {
-      navigate(route());
+      const target = route();
+      if (target.page < 0) pick("");
+      navigate(target);
       window.scrollTo(0, 0);
     };
     window.addEventListener("hashchange", sync);
@@ -396,20 +400,19 @@ export default function Workspace() {
   }, []);
   useEffect(() => {
     document.title =
-      (page === -1 ? "Resilience testing" : pages[page]) + " · ChaosPilot";
+      (page === -1
+        ? "Resilience testing"
+        : page === -2
+          ? "Choose a project"
+          : pages[page]) + " · ChaosPilot";
   }, [page]);
   useEffect(() => {
-    api("system")
-      .then(() => api("apps"))
-      .then((a) => {
-        setApps((old) => [old[0], ...a]);
-        const saved = sessionStorage.getItem("cp.selected");
-        if (a.some((x) => x.id === saved)) pick(saved);
-      })
-      .catch((e) => warn(e.message));
+    api("apps")
+      .then((a) => setApps((old) => [old[0], ...a]))
+      .catch((e) => warn(e.message))
+      .finally(() => setLoading(false));
   }, []);
   function select(v: string) {
-    sessionStorage.setItem("cp.selected", v);
     pick(v);
     if (page === 1 && v !== "parcel") go(1, "connector");
     else go(0);
@@ -442,9 +445,8 @@ export default function Workspace() {
         return next;
       });
       if (id === a.id) {
-        sessionStorage.removeItem("cp.selected");
-        pick("parcel");
-        go(1);
+        pick("");
+        location.hash = "/workspace";
       }
     } catch (e) {
       warn(e.message);
@@ -454,6 +456,134 @@ export default function Workspace() {
   }
   const app = apps.find((a) => a.id === id);
   if (page === -1) return <Home />;
+  const registration = (
+    <section>
+      <h2>Connect an application</h2>
+      <p>
+        Register a dedicated Docker Compose test deployment. You’ll need an
+        engineer with access to the staging host.
+      </p>
+      <form
+        onSubmit={async (e) => {
+          e.preventDefault();
+          const label = String(
+            new FormData(e.currentTarget).get("name"),
+          ).trim();
+          if (!label || busy) return;
+          wait(true);
+          try {
+            const k = await api("apps", { name: label });
+            save({ ...keys, [k.id]: k.token });
+            setApps([...apps, { name: label, id: k.id }]);
+
+            pick(k.id);
+            go(1, "connector");
+            warn("");
+          } catch (e) {
+            warn(e.message);
+          } finally {
+            wait(false);
+          }
+        }}
+      >
+        <input
+          required
+          maxLength={80}
+          placeholder="Application name"
+          aria-label="Application name"
+          name="name"
+        />
+        <button className="primary" disabled={busy || loading}>
+          Register application
+        </button>
+      </form>
+    </section>
+  );
+  if (!app || page === -2) {
+    const add = page === 1 && tab === "new",
+      website = page === 1 && tab === "website";
+    const open = (value: string) => {
+      pick(value);
+      if (page === -2) go(0);
+      else if (page === 1 && value === "parcel") go(1);
+    };
+    return (
+      <div className="workspace chooser">
+        <div className="desk-mast">
+          <div className="desk-bar">
+            <a className="brand" href="#/home">
+              <Orbit />
+              ChaosPilot
+            </a>
+            <a href={add || website ? "#/workspace" : "#/home"}>
+              {add || website ? "All projects" : "Home"}
+            </a>
+          </div>
+        </div>
+        <main className="content">
+          <header>
+            <div>
+              <small className="context">Workspace</small>
+              <h1>
+                {add
+                  ? "New project"
+                  : website
+                    ? "Website check"
+                    : "Choose a project"}
+              </h1>
+            </div>
+            {!add && !website && (
+              <button className="primary" onClick={() => go(1, "new")}>
+                Connect new application <ArrowRight />
+              </button>
+            )}
+          </header>
+          {error && <p role="alert">{error}</p>}
+          {add ? (
+            registration
+          ) : website ? (
+            <WebsiteCheck />
+          ) : (
+            <>
+              <section>
+                <h2>Saved projects</h2>
+                {loading ? (
+                  <p role="status">Loading projects…</p>
+                ) : apps.length === 1 && !error ? (
+                  <p>
+                    No saved projects yet. Connect an application or try the
+                    demo below.
+                  </p>
+                ) : null}
+                {apps.slice(1).map((a) => (
+                  <button
+                    key={a.id}
+                    className="list"
+                    onClick={() => open(a.id)}
+                  >
+                    <Boxes />
+                    <span>
+                      {a.name}
+                      <small>Staging · {a.id.slice(-6)}</small>
+                    </span>
+                    <ArrowRight />
+                  </button>
+                ))}
+              </section>
+              <button className="try-demo" onClick={() => open("parcel")}>
+                <Orbit />
+                <span>
+                  Explore ParcelFlow
+                  <small>Demo project · No installation required</small>
+                </span>
+                <ArrowRight />
+              </button>
+            </>
+          )}
+        </main>
+      </div>
+    );
+  }
   return (
     <>
       <div className="desk-mast">
@@ -541,47 +671,7 @@ export default function Workspace() {
             ))}
           </section>
           <WebsiteCheck />
-          <section>
-            <h2>Connect an application</h2>
-            <p>
-              Register a dedicated Docker Compose test deployment. You’ll need
-              an engineer with access to the staging host.
-            </p>
-            <form
-              onSubmit={async (e) => {
-                e.preventDefault();
-                const label = String(
-                  new FormData(e.currentTarget).get("name"),
-                ).trim();
-                if (!label || busy) return;
-                wait(true);
-                try {
-                  const k = await api("apps", { name: label });
-                  save({ ...keys, [k.id]: k.token });
-                  setApps([...apps, { name: label, id: k.id }]);
-                  sessionStorage.setItem("cp.selected", k.id);
-                  pick(k.id);
-                  go(1, "connector");
-                  warn("");
-                } catch (e) {
-                  warn(e.message);
-                } finally {
-                  wait(false);
-                }
-              }}
-            >
-              <input
-                required
-                maxLength={80}
-                placeholder="Application name"
-                aria-label="Application name"
-                name="name"
-              />
-              <button className="primary" disabled={busy}>
-                Register application
-              </button>
-            </form>
-          </section>
+          {registration}
         </Desk>
       </main>
     </>

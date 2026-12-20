@@ -1577,3 +1577,29 @@ td {
 .connector-card .copy-action:first-child button:hover {
   background: #103b2a;
 }
+.chooser .desk-bar {
+  justify-content: space-between;
+  border: 0;
+}
+.chooser .content {
+  max-width: 820px;
+  margin-top: clamp(30px, 7vw, 96px);
+}
+.chooser .try-demo {
+  width: 100%;
+  padding: 20px 24px;
+  text-align: left;
+  background: #edf5e9;
+  border-radius: 16px;
+}
+.chooser button span {
+  flex: 1;
+  min-width: 0;
+}
+.chooser button span small {
+  font-weight: 400;
+}
+.chooser .list svg,
+.chooser .try-demo svg {
+  color: var(--accent);
+}
