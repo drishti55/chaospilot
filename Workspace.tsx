@@ -1,5 +1,5 @@
 import WebsiteCheck from "./WebsiteCheck";
-import { useState, useEffect } from "react";
+import { useState, useEffect, Children } from "react";
 import {
   Trash2,
   Orbit,
@@ -60,6 +60,22 @@ const pages = [
   "History",
   "Settings",
 ];
+const paths = [
+  "overview",
+  "applications",
+  "planner",
+  "investigations",
+  "findings",
+  "history",
+  "settings",
+];
+function route() {
+  const [slug, tab] = location.hash.slice(2).split("/");
+  return { page: Math.max(0, paths.indexOf(slug)), tab };
+}
+function go(page: number, tab = "") {
+  location.hash = "/" + paths[page] + (tab ? "/" + tab : "");
+}
 const icons = [
   LayoutDashboard,
   Boxes,
@@ -253,19 +269,36 @@ function Setup({ id, token, online, rotate, busy }: any) {
 export default function Workspace() {
   const [apps, setApps] = useState([{ id: "parcel", name: "ParcelFlow" }]),
     [id, pick] = useState("parcel"),
-    [page, go] = useState(0),
+    [{ page, tab }, navigate] = useState(route),
     [keys, save] = useState({}),
     [error, warn] = useState(""),
     [busy, wait] = useState(false);
   useEffect(() => {
+    const sync = () => {
+      navigate(route());
+      window.scrollTo(0, 0);
+    };
+    window.addEventListener("hashchange", sync);
+    return () => window.removeEventListener("hashchange", sync);
+  }, []);
+  useEffect(() => {
+    document.title = pages[page] + " · ChaosPilot";
+  }, [page]);
+  useEffect(() => {
     api("system")
       .then(() => api("apps"))
-      .then((a) => setApps((old) => [old[0], ...a]))
+      .then((a) => {
+        setApps((old) => [old[0], ...a]);
+        const saved = sessionStorage.getItem("cp.selected");
+        if (a.some((x) => x.id === saved)) pick(saved);
+      })
       .catch((e) => warn(e.message));
   }, []);
   function select(v: string) {
+    sessionStorage.setItem("cp.selected", v);
     pick(v);
-    go(0);
+    if (page === 1 && v !== "parcel") go(1, "connector");
+    else go(0);
   }
   async function remove(a: { id: string; name: string }) {
     const path = "apps/" + a.id + "/remove";
@@ -294,7 +327,11 @@ export default function Workspace() {
         delete next[a.id];
         return next;
       });
-      pick((current) => (current === a.id ? "parcel" : current));
+      if (id === a.id) {
+        sessionStorage.removeItem("cp.selected");
+        pick("parcel");
+        go(1);
+      }
     } catch (e) {
       warn(e.message);
     } finally {
@@ -308,34 +345,27 @@ export default function Workspace() {
         <div className="brand">
           <Orbit /> ChaosPilot
         </div>
-        <nav>
+        <nav aria-label="Workspace">
           {pages.map((p, i) => {
             const Icon = icons[i];
             return (
-              <button
+              <a
+                href={"#/" + paths[i]}
                 key={p}
                 aria-current={page === i ? "page" : undefined}
-                onClick={() => go(i)}
               >
                 <Icon />
                 {p}
-              </button>
+              </a>
             );
           })}
         </nav>
-        <footer>
-          <a
-            href="https://github.com/drishti55/chaospilot"
-            target="_blank"
-            rel="noreferrer"
-          >
-            Project source ↗
-          </a>
-        </footer>
       </aside>
       <main>
         <div className="top">
-          <button onClick={() => go(0)}>Workspace</button> / {pages[page]}{" "}
+          <span className="crumb">
+            <a href="#/overview">Workspace</a> / {pages[page]}
+          </span>
           <select
             aria-label="Application"
             value={id}
@@ -343,7 +373,7 @@ export default function Workspace() {
           >
             {apps.map((a) => (
               <option key={a.id} value={a.id}>
-                {a.name} · {a.id === "parcel" ? "Evaluation" : "Staging"}
+                {a.name} · {a.id === "parcel" ? "Demo" : "Staging"}
               </option>
             ))}
           </select>
@@ -353,6 +383,7 @@ export default function Workspace() {
           key={id}
           app={app}
           page={page}
+          tab={tab}
           go={go}
           token={keys[id]}
           saveToken={(value: string) =>
@@ -360,27 +391,27 @@ export default function Workspace() {
           }
         >
           <section>
-            <h2>Choose an application</h2>
+            <h2>Saved applications</h2>
             {apps.map((a) => (
               <div key={a.id} className="app-entry">
                 <button className="list" onClick={() => select(a.id)}>
                   {a.name}{" "}
                   <small>
                     {a.id === "parcel"
-                      ? "Managed evaluation · No installation"
-                      : "Customer staging · " + a.id.slice(-6)}
+                      ? "Demo · Ready to use"
+                      : "Staging · " + a.id.slice(-6)}
                   </small>
                   <ArrowRight />
                 </button>
                 {a.id !== "parcel" && (
                   <button
-                    className="danger"
+                    className="danger remove-app"
                     disabled={busy}
                     onClick={() => remove(a)}
                     aria-label={"Remove " + a.name + " " + a.id.slice(-6)}
                   >
                     <Trash2 />
-                    Remove
+                    <span>Remove</span>
                   </button>
                 )}
               </div>
@@ -405,7 +436,9 @@ export default function Workspace() {
                   const k = await api("apps", { name: label });
                   save({ ...keys, [k.id]: k.token });
                   setApps([...apps, { name: label, id: k.id }]);
+                  sessionStorage.setItem("cp.selected", k.id);
                   pick(k.id);
+                  go(1, "connector");
                   warn("");
                 } catch (e) {
                   warn(e.message);
@@ -459,7 +492,7 @@ function Elapsed({ run }: any) {
     </small>
   );
 }
-function Desk({ app, page, go, token, saveToken, children }: any) {
+function Desk({ app, page, tab, go, token, saveToken, children }: any) {
   const { id } = app,
     managed = id === "parcel",
     path = "runs?application=" + id;
@@ -602,6 +635,14 @@ function Desk({ app, page, go, token, saveToken, children }: any) {
       setRun(await api("runs/" + run.id));
     });
   }
+  const appViews = [
+    ["directory", "All apps"],
+    ["new", "Add application"],
+    ["website", "Website check"],
+    ...(!managed ? [["connector", "Connector"]] : []),
+  ];
+  const view = appViews.some(([k]) => k === tab) ? tab : "directory";
+  const panels = Children.toArray(children);
   const rows = (limit: number) => (
     <section>
       <header>
@@ -630,17 +671,23 @@ function Desk({ app, page, go, token, saveToken, children }: any) {
             <small>{h.created}</small>
           </span>
           <span>
-            {h.summary?.queue?.map((x) => (
-              <small key={x.fault}>
-                {name(x.fault)} · {x.status} {outcome(x.outcome)}{" "}
-                {x.recovery != null &&
-                  (x.recovery ? " · Recovered" : " · Recovery failed")}{" "}
-                {x.verdict ||
-                  (x.status === "Completed" ? " · Repair unverified" : "")}
+            {limit === 3 && h.summary?.queue?.length > 0 ? (
+              <small>
+                {h.summary.queue.map((x) => name(x.fault)).join(" · ")}
               </small>
-            ))}
+            ) : (
+              h.summary?.queue?.map((x) => (
+                <small key={x.fault}>
+                  {name(x.fault)} · {x.status} {outcome(x.outcome)}{" "}
+                  {x.recovery != null &&
+                    (x.recovery ? " · Recovered" : " · Recovery failed")}{" "}
+                  {x.verdict ||
+                    (x.status === "Completed" ? " · Repair unverified" : "")}
+                </small>
+              ))
+            )}
           </span>
-          {h.status}
+          <span className="run-status">{h.status}</span>
           <ArrowRight />
         </button>
       ))}
@@ -649,7 +696,7 @@ function Desk({ app, page, go, token, saveToken, children }: any) {
   const planner = (
     <button
       className="primary"
-      onClick={() => go(running ? 3 : online ? 2 : 1)}
+      onClick={() => (running ? go(3) : online ? go(2) : go(1, "connector"))}
     >
       {running
         ? "View investigation"
@@ -705,9 +752,8 @@ function Desk({ app, page, go, token, saveToken, children }: any) {
     <div className="content">
       <header>
         <div>
-          <small>
-            {app.name}　/　{managed ? "Managed evaluation" : "Customer staging"}
-            　{" "}
+          <small className="context">
+            {page === 0 ? (managed ? "Demo" : "Staging") : app.name}
             <strong className={online ? "good" : "warn"}>
               {!system
                 ? "Checking…"
@@ -720,7 +766,7 @@ function Desk({ app, page, go, token, saveToken, children }: any) {
           </small>
           <h1>{page === 0 ? app.name : pages[page]}</h1>
         </div>
-        {page === 0 && planner}
+        {page === 0 && !running && (online || !system) && planner}
         {running && (
           <div className="row">
             {page !== 3 && (
@@ -759,24 +805,22 @@ function Desk({ app, page, go, token, saveToken, children }: any) {
               ? "Evaluation services are unavailable. Retrying automatically."
               : "No active connector. Restart the worker on the staging host and keep its terminal open."}
           </p>
-          <button onClick={() => go(1)}>Connection setup</button>
+          <button onClick={() => go(1, "connector")}>Connection setup</button>
         </section>
       )}
       {page === 0 && (
         <>
           <section className="overview">
             <div>
-              <small>Normal checks · latest run</small>
+              <small>Latest baseline</small>
               <b>{score(last?.baseline)}</b>
             </div>
             <div>
-              <small>Discovered services</small>
+              <small>Services</small>
               <b>{t ? Object.keys(t.nodes).length : "Not measured"}</b>
             </div>
             <div>
-              <small>
-                {managed ? "Environment" : "Last connector contact"}
-              </small>
+              <small>{managed ? "Environment" : "Last connected"}</small>
               <b>
                 {managed
                   ? "Isolated run"
@@ -816,7 +860,18 @@ function Desk({ app, page, go, token, saveToken, children }: any) {
       )}
       {page === 1 && (
         <>
-          {!managed && (
+          <div className="subpages">
+            {appViews.map(([key, label]) => (
+              <a
+                key={key}
+                href={"#/applications/" + key}
+                aria-current={key === view ? "page" : undefined}
+              >
+                {label}
+              </a>
+            ))}
+          </div>
+          {view === "connector" && (
             <Setup
               id={id}
               token={token}
@@ -825,12 +880,30 @@ function Desk({ app, page, go, token, saveToken, children }: any) {
               busy={busy || running}
             />
           )}
-          {children}
+          <div hidden={view !== "directory"}>{panels[0]}</div>
+          <div hidden={view !== "website"}>{panels[1]}</div>
+          <div hidden={view !== "new"}>{panels[2]}</div>
         </>
       )}
       {page === 2 && t && (
         <>
           {!managed && (
+            <div className="subpages">
+              <a
+                href="#/planner"
+                aria-current={tab !== "quick" ? "page" : undefined}
+              >
+                Failure test
+              </a>
+              <a
+                href="#/planner/quick"
+                aria-current={tab === "quick" ? "page" : undefined}
+              >
+                Quick check
+              </a>
+            </div>
+          )}
+          {!managed && tab === "quick" ? (
             <section>
               <header>
                 <h2>Quick check</h2>
@@ -850,215 +923,220 @@ function Desk({ app, page, go, token, saveToken, children }: any) {
                 connected services before you approve anything.
               </small>
             </section>
-          )}
-          <section>
-            <h2>1　What matters most?</h2>
-            <div className="grid">
-              {Object.entries(goals).map(([k, v]) => (
-                <button
-                  key={k}
-                  className={objective === k ? "chosen" : ""}
-                  aria-pressed={objective === k}
-                  onClick={() => goal(k)}
-                >
-                  <b>{v[0]}</b>
-                  <small>{v[1]}</small>
-                </button>
-              ))}
-            </div>
-            <p>
-              Every test also checks recovery. Correctness covers only the
-              configured assertions.
-            </p>
-            <Routes t={t} />
-            {!managed && (
-              <details>
-                <summary>What else could we test?</summary>
-                {!list.includes("stall") && (
-                  <p>
-                    To test database traffic, ask the staging operator to place
-                    a relay between the application and its database and
-                    authorize dependency tests. An incoming connection test
-                    cannot establish database behavior.
-                  </p>
-                )}
-                {!list.includes("intermittent") && (
-                  <p>
-                    Alternating interruptions require a dedicated incoming relay
-                    with repeated read-only checks. Existing database
-                    connections use a separate policy.
-                  </p>
-                )}
-                <small>
-                  Only tests enabled by the current local policy can run.
-                  Changing the policy requires reconnecting.
-                </small>
-              </details>
-            )}
-          </section>
-          <section>
-            <h2>2　Choose your tests</h2>
-            <div className="row">
-              {["guided", "describe", "custom"].map((k) => (
-                <button
-                  key={k}
-                  aria-pressed={mode === k}
-                  className={mode === k ? "chosen" : ""}
-                  onClick={() => choose(k)}
-                >
-                  {k === "guided"
-                    ? "AI-guided"
-                    : k === "describe"
-                      ? "Custom test"
-                      : "Custom order"}
-                </button>
-              ))}
-            </div>
-            {mode === "describe" ? (
-              <div className="request-box">
-                <label htmlFor="request-text">
-                  What would you like to test?
-                </label>
-                <textarea
-                  id="request-text"
-                  maxLength={500}
-                  rows={3}
-                  placeholder={
-                    managed
-                      ? "What if delivery estimates are slow?"
-                      : "Connection slow ho jaye toh app kaam karegi?"
-                  }
-                  value={requestText}
-                  onChange={(e) => writeRequest(e.target.value)}
-                />
-                <small>
-                  List one or more tests in English or Hinglish. Approve each
-                  separately. Your text goes to the AI and is saved in the
-                  report. Leave out passwords and tokens.
-                </small>
+          ) : (
+            <div className="plan-layout">
+              <section className="goal-panel">
+                <h2>Test goal</h2>
+                <div className="grid">
+                  {Object.entries(goals).map(([k, v]) => (
+                    <button
+                      key={k}
+                      className={objective === k ? "chosen" : ""}
+                      aria-pressed={objective === k}
+                      onClick={() => goal(k)}
+                    >
+                      <b>{v[0]}</b>
+                      <small>{v[1]}</small>
+                    </button>
+                  ))}
+                </div>
                 <p>
-                  Available for {t.target} · {list.map(name).join(" · ")}
+                  Every test also checks recovery. Correctness covers only the
+                  configured assertions.
                 </p>
-                <small>
-                  We’ll check normal responses first. You review the plan before
-                  any interruption.
-                </small>
-              </div>
-            ) : (
-              <>
+                <Routes t={t} />
+                {!managed && (
+                  <details>
+                    <summary>What else could we test?</summary>
+                    {!list.includes("stall") && (
+                      <p>
+                        To test database traffic, ask the staging operator to
+                        place a relay between the application and its database
+                        and authorize dependency tests. An incoming connection
+                        test cannot establish database behavior.
+                      </p>
+                    )}
+                    {!list.includes("intermittent") && (
+                      <p>
+                        Alternating interruptions require a dedicated incoming
+                        relay with repeated read-only checks. Existing database
+                        connections use a separate policy.
+                      </p>
+                    )}
+                    <small>
+                      Only tests enabled by the current local policy can run.
+                      Changing the policy requires reconnecting.
+                    </small>
+                  </details>
+                )}
+              </section>
+              <section>
+                <h2>Choose your tests</h2>
+                <div className="row">
+                  {["guided", "describe", "custom"].map((k) => (
+                    <button
+                      key={k}
+                      aria-pressed={mode === k}
+                      className={mode === k ? "chosen" : ""}
+                      onClick={() => choose(k)}
+                    >
+                      {k === "guided"
+                        ? "AI-guided"
+                        : k === "describe"
+                          ? "Custom test"
+                          : "Custom order"}
+                    </button>
+                  ))}
+                </div>
+                {mode === "describe" ? (
+                  <div className="request-box">
+                    <label htmlFor="request-text">
+                      What would you like to test?
+                    </label>
+                    <textarea
+                      id="request-text"
+                      maxLength={500}
+                      rows={3}
+                      placeholder={
+                        managed
+                          ? "What if delivery estimates are slow?"
+                          : "Connection slow ho jaye toh app kaam karegi?"
+                      }
+                      value={requestText}
+                      onChange={(e) => writeRequest(e.target.value)}
+                    />
+                    <small>
+                      List one or more tests in English or Hinglish. Approve
+                      each separately. Your text goes to the AI and is saved in
+                      the report. Leave out passwords and tokens.
+                    </small>
+                    <p>
+                      Available for {t.target} · {list.map(name).join(" · ")}
+                    </p>
+                    <small>
+                      We’ll check normal responses first. You review the plan
+                      before any interruption.
+                    </small>
+                  </div>
+                ) : (
+                  <>
+                    <p>
+                      {mode === "guided"
+                        ? "Let AI pick one test or choose several for AI to put in order."
+                        : "Pick your tests and set their order."}{" "}
+                      Each test requires your approval.
+                    </p>
+                    <header>
+                      <b>Target · {t.target}</b>
+                      <button
+                        onClick={() =>
+                          set(selected.length === list.length ? [] : list)
+                        }
+                      >
+                        {selected.length === list.length
+                          ? "Clear selection"
+                          : "Select all available tests"}
+                      </button>
+                    </header>
+                    {!list.length && (
+                      <p>No permitted tests. Review the connector policy.</p>
+                    )}
+                    <div className="grid">
+                      {list.map((f) => {
+                        const Icon = catalog[f][3];
+                        return (
+                          <label
+                            key={f}
+                            className={selected.includes(f) ? "chosen" : ""}
+                          >
+                            <b>
+                              <Icon />
+                              {name(f)}
+                              <input
+                                type="checkbox"
+                                checked={selected.includes(f)}
+                                onChange={() =>
+                                  set(
+                                    selected.includes(f)
+                                      ? selected.filter((v) => v !== f)
+                                      : [...selected, f],
+                                  )
+                                }
+                              />
+                            </b>
+                            <Scope t={t} f={f} />
+                          </label>
+                        );
+                      })}
+                    </div>
+                    {selected.map((f, i) => (
+                      <div className="line" key={f}>
+                        {i + 1}　{name(f)}
+                        {mode === "custom" && (
+                          <span>
+                            {[-1, 1].map((d) => (
+                              <button
+                                key={d}
+                                aria-label={
+                                  (d < 0 ? "Move up " : "Move down ") + name(f)
+                                }
+                                disabled={!selected[i + d]}
+                                onClick={() => {
+                                  const copy = [...selected];
+                                  copy.splice(i + d, 0, ...copy.splice(i, 1));
+                                  set(copy);
+                                }}
+                              >
+                                {d < 0 ? <ChevronUp /> : <ChevronDown />}
+                              </button>
+                            ))}
+                          </span>
+                        )}
+                      </div>
+                    ))}
+                  </>
+                )}
+              </section>
+              <section>
+                <h2>Planning preferences</h2>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={memory}
+                    onChange={(e) => remember(e.target.checked)}
+                  />{" "}
+                  Use previous investigation findings
+                </label>
                 <p>
-                  {mode === "guided"
-                    ? "Let AI pick one test or choose several for AI to put in order."
-                    : "Pick your tests and set their order."}{" "}
-                  Each test requires your approval.
+                  {memory
+                    ? "Up to three matching reports can guide planning. New measurements are still required."
+                    : "Start fresh. Reports stay saved and available for review."}
                 </p>
                 <header>
-                  <b>Target · {t.target}</b>
+                  <button onClick={() => go(5)}>
+                    View previous investigations
+                  </button>
                   <button
-                    onClick={() =>
-                      set(selected.length === list.length ? [] : list)
+                    className="primary"
+                    disabled={
+                      !online ||
+                      busy ||
+                      running ||
+                      !list.length ||
+                      (mode === "describe" && !requestText.trim()) ||
+                      (mode === "custom" && !selected.length)
                     }
+                    onClick={() => start()}
                   >
-                    {selected.length === list.length
-                      ? "Clear selection"
-                      : "Select all available tests"}
+                    {mode === "describe"
+                      ? "Create AI plan"
+                      : "Start investigation"}{" "}
+                    <ArrowRight />
                   </button>
                 </header>
-                {!list.length && (
-                  <p>No permitted tests. Review the connector policy.</p>
-                )}
-                <div className="grid">
-                  {list.map((f) => {
-                    const Icon = catalog[f][3];
-                    return (
-                      <label
-                        key={f}
-                        className={selected.includes(f) ? "chosen" : ""}
-                      >
-                        <b>
-                          <Icon />
-                          {name(f)}
-                          <input
-                            type="checkbox"
-                            checked={selected.includes(f)}
-                            onChange={() =>
-                              set(
-                                selected.includes(f)
-                                  ? selected.filter((v) => v !== f)
-                                  : [...selected, f],
-                              )
-                            }
-                          />
-                        </b>
-                        <Scope t={t} f={f} />
-                      </label>
-                    );
-                  })}
-                </div>
-                {selected.map((f, i) => (
-                  <div className="line" key={f}>
-                    {i + 1}　{name(f)}
-                    {mode === "custom" && (
-                      <span>
-                        {[-1, 1].map((d) => (
-                          <button
-                            key={d}
-                            aria-label={
-                              (d < 0 ? "Move up " : "Move down ") + name(f)
-                            }
-                            disabled={!selected[i + d]}
-                            onClick={() => {
-                              const copy = [...selected];
-                              copy.splice(i + d, 0, ...copy.splice(i, 1));
-                              set(copy);
-                            }}
-                          >
-                            {d < 0 ? <ChevronUp /> : <ChevronDown />}
-                          </button>
-                        ))}
-                      </span>
-                    )}
-                  </div>
-                ))}
-              </>
-            )}
-          </section>
-          <section>
-            <h2>3　Choose what AI can use</h2>
-            <label>
-              <input
-                type="checkbox"
-                checked={memory}
-                onChange={(e) => remember(e.target.checked)}
-              />{" "}
-              Use previous investigation findings
-            </label>
-            <p>
-              {memory
-                ? "Up to three matching reports can guide planning. New measurements are still required."
-                : "Start fresh. Reports stay saved and available for review."}
-            </p>
-            <header>
-              <button onClick={() => go(5)}>
-                View previous investigations
-              </button>
-              <button
-                className="primary"
-                disabled={
-                  !online ||
-                  busy ||
-                  running ||
-                  !list.length ||
-                  (mode === "describe" && !requestText.trim()) ||
-                  (mode === "custom" && !selected.length)
-                }
-                onClick={() => start()}
-              >
-                {mode === "describe" ? "Create AI plan" : "Start investigation"}{" "}
-                <ArrowRight />
-              </button>
-            </header>
-          </section>
+              </section>
+            </div>
+          )}
         </>
       )}
       {page === 5 && (
@@ -1120,7 +1198,16 @@ function Desk({ app, page, go, token, saveToken, children }: any) {
             One active run per session · 10 minutes including approvals · 20
             model requests maximum. Staging connections expire after one hour.
           </p>
-          <button onClick={() => go(1)}>Manage applications</button>
+          <div className="row">
+            <button onClick={() => go(1)}>Manage applications</button>
+            <a
+              href="https://github.com/drishti55/chaospilot"
+              target="_blank"
+              rel="noreferrer"
+            >
+              Project source ↗
+            </a>
+          </div>
         </section>
       )}
       {(page === 3 || page === 4) &&
@@ -1131,212 +1218,232 @@ function Desk({ app, page, go, token, saveToken, children }: any) {
           </section>
         ) : (
           <>
-            <section>
-              <header>
-                <div role="status">
-                  <small>
-                    {goals[s.objective]?.[0]} · {s.status}
-                  </small>
-                  <h2>
-                    {pending
-                      ? "Ready for review"
-                      : running
-                        ? s.phase || "Starting…"
-                        : s.status === "Paused"
-                          ? s.phase
-                          : s.status}
-                  </h2>
-                  <Elapsed run={run} />
-                </div>
-                {!running && (
-                  <a href={"/api/runs/" + run.id} download="investigation.json">
-                    Export JSON ↓
-                  </a>
-                )}
-              </header>
-              {s.request_text && (
-                <div className="request-box">
-                  <b>Your request</b>
-                  <span>{s.request_text}</span>
-                  {s.excluded && (
-                    <span>
-                      <b>Outside this test plan</b> · {s.excluded}
-                    </span>
-                  )}
-                  {s.clarification && (
-                    <>
-                      <strong>No matching test ran</strong>
-                      <span>{s.clarification}</span>
-                      <button
-                        onClick={() => {
-                          writeRequest(s.request_text);
-                          choose("describe");
-                          go(2);
-                        }}
-                      >
-                        Edit request
-                      </button>
-                    </>
-                  )}
-                  {s.plan && (
-                    <>
-                      <b>AI plan · {name(s.plan.fault)}</b>
-                      <span>{s.plan.reason}</span>
-                    </>
-                  )}
-                </div>
-              )}
-              {s.cleanup_notice && <p role="alert">{s.cleanup_notice}</p>}
-              {s.error && (
-                <p role="alert">
-                  {s.error === "ValidationError" &&
-                  s.experiment &&
-                  s.recovery &&
-                  !s.finding
-                    ? "The checks ran, but analysis stopped. Review the measurements below and start a new run for the remaining tests."
-                    : s.error + " · Review technical details before retrying."}
-                </p>
-              )}
-              {s.mode === "quick" ? (
-                <p>Read-only check · No interruption</p>
-              ) : (
-                <ol className="steps">
-                  {[
-                    "Normal checks",
-                    "Plan",
-                    "Decision",
-                    "Test",
-                    "Recovery",
-                    s.analysis_unavailable ? "Results only" : "Analysis",
-                  ].map((label, i) => {
-                    const done = [
-                      s.baseline,
-                      s.plan,
-                      s.experiment_approved || s.decision,
-                      s.experiment,
-                      s.recovery,
-                      s.finding || s.analysis_unavailable,
-                    ];
-                    const next = done.findIndex((v) => !v);
-                    return (
-                      <li
-                        key={label}
-                        className={
-                          done[i] ? "done" : running && next === i ? "now" : ""
-                        }
-                      >
-                        {done[i] ? "✓ " : i + 1 + " "}
-                        {label}
-                      </li>
-                    );
-                  })}
-                </ol>
-              )}
-              {run.events.some((e) => e.call_number && e.model) && (
-                <details>
-                  <summary>
-                    AI activity ·{" "}
-                    {run.events.filter((e) => e.call_number && e.model).length}{" "}
-                    model responses
-                  </summary>
-                  {run.events
-                    .filter((e) => e.call_number && e.model)
-                    .map((e) => (
-                      <div className="line" key={e.call_number}>
-                        <b>{e.label}</b>
-                        <span>
-                          {e.tools?.map((t) => t.name).join(", ") ||
-                            "No tool selected"}
-                        </span>
-                        <small>
-                          {e.model} · {e.ms} ms
-                        </small>
-                      </div>
-                    ))}
-                </details>
-              )}
-              {s.coverage && (
-                <div className="coverage">
-                  <h3>What should we test?</h3>
-                  <small>
-                    AI suggestions based on the services and checks you shared
-                  </small>
-                  <div className="grid">
-                    {s.coverage.services.map((item) => (
-                      <article key={item.service}>
-                        <small>
-                          {item.target
-                            ? "Current test target"
-                            : "Needs separate setup"}
-                        </small>
-                        <b>{item.service}</b>
-                        <span>{item.purpose}</span>
-                        <strong>{item.question}</strong>
-                      </article>
-                    ))}
+            {page === 3 && (
+              <section>
+                <header>
+                  <div role="status">
+                    <small>
+                      {goals[s.objective]?.[0]} · {s.status}
+                    </small>
+                    <h2>
+                      {pending
+                        ? "Ready for review"
+                        : running
+                          ? s.phase || "Starting…"
+                          : s.status === "Paused"
+                            ? s.phase
+                            : s.status}
+                    </h2>
+                    <Elapsed run={run} />
                   </div>
-                  <p>
-                    <b>Consider adding</b> · {s.coverage.missing_check}
+                  {!running && (
+                    <a
+                      href={"/api/runs/" + run.id}
+                      download="investigation.json"
+                    >
+                      Export JSON ↓
+                    </a>
+                  )}
+                </header>
+                {s.request_text && (
+                  <div className="request-box">
+                    <b>Your request</b>
+                    <span>{s.request_text}</span>
+                    {s.excluded && (
+                      <span>
+                        <b>Outside this test plan</b> · {s.excluded}
+                      </span>
+                    )}
+                    {s.clarification && (
+                      <>
+                        <strong>No matching test ran</strong>
+                        <span>{s.clarification}</span>
+                        <button
+                          onClick={() => {
+                            writeRequest(s.request_text);
+                            choose("describe");
+                            go(2);
+                          }}
+                        >
+                          Edit request
+                        </button>
+                      </>
+                    )}
+                    {s.plan && (
+                      <>
+                        <b>AI plan · {name(s.plan.fault)}</b>
+                        <span>{s.plan.reason}</span>
+                      </>
+                    )}
+                  </div>
+                )}
+                {s.cleanup_notice && <p role="alert">{s.cleanup_notice}</p>}
+                {s.error && (
+                  <p role="alert">
+                    {s.error === "ValidationError" &&
+                    s.experiment &&
+                    s.recovery &&
+                    !s.finding
+                      ? "The checks ran, but analysis stopped. Review the measurements below and start a new run for the remaining tests."
+                      : s.error +
+                        " · Review technical details before retrying."}
                   </p>
-                </div>
-              )}
-              {q.length > 0 && (
-                <small>
-                  {results.length} of {q.length} reviewed ·{" "}
-                  {s.mode === "describe"
-                    ? "Custom test"
-                    : s.mode === "custom"
-                      ? "Custom order"
-                      : "AI-guided"}
-                </small>
-              )}
-              {q.map((x, i) => (
-                <div className="line" key={i}>
-                  <b>
-                    {i + 1}　{name(x.fault)}
-                  </b>
-                  {outcome(x.outcome)} {x.status}{" "}
-                  {x.repair && " · Repair " + x.repair}
-                </div>
-              ))}
-              {s.memory && (
-                <details>
-                  <summary>
-                    Previous findings shared for planning ·{" "}
-                    {s.previous?.length || 0}
-                  </summary>
-                  {s.previous?.length
-                    ? s.previous.map((x, i) => (
-                        <p key={i}>
-                          {name(x.fault)} · {x.cause}
-                        </p>
-                      ))
-                    : "No matching findings retrieved."}
-                </details>
-              )}
-              {page === 3 && (
-                <details>
-                  <summary>Full investigation timeline</summary>
-                  {run.events
-                    .filter(
-                      (e) =>
-                        (!e.call_number || !e.model) &&
-                        !e.parameters &&
-                        !e.result &&
-                        !e.job,
-                    )
-                    .map((e, i) => (
-                      <small key={i}>
-                        {e.time}s　{e.label}
-                      </small>
-                    ))}
-                </details>
-              )}
-            </section>
-            {pending && results.length > 0 && (
-              <p>Check the last result below before continuing.</p>
+                )}
+                {s.mode === "quick" ? (
+                  <p>Read-only check · No interruption</p>
+                ) : (
+                  <ol className="steps">
+                    {[
+                      "Normal checks",
+                      "Plan",
+                      "Decision",
+                      "Test",
+                      "Recovery",
+                      s.analysis_unavailable ? "Results only" : "Analysis",
+                    ].map((label, i) => {
+                      const done = [
+                        s.baseline,
+                        s.plan,
+                        s.experiment_approved || s.decision,
+                        s.experiment,
+                        s.recovery,
+                        s.finding || s.analysis_unavailable,
+                      ];
+                      const next = done.findIndex((v) => !v);
+                      return (
+                        <li
+                          key={label}
+                          className={
+                            done[i]
+                              ? "done"
+                              : running && next === i
+                                ? "now"
+                                : ""
+                          }
+                        >
+                          {done[i] ? "✓ " : i + 1 + " "}
+                          {label}
+                        </li>
+                      );
+                    })}
+                  </ol>
+                )}
+                {run.events.some((e) => e.call_number && e.model) && (
+                  <details>
+                    <summary>
+                      AI activity ·{" "}
+                      {
+                        run.events.filter((e) => e.call_number && e.model)
+                          .length
+                      }{" "}
+                      model responses
+                    </summary>
+                    {run.events
+                      .filter((e) => e.call_number && e.model)
+                      .map((e) => (
+                        <div className="line" key={e.call_number}>
+                          <b>{e.label}</b>
+                          <span>
+                            {e.tools?.map((t) => t.name).join(", ") ||
+                              "No tool selected"}
+                          </span>
+                          <small>
+                            {e.model} · {e.ms} ms
+                          </small>
+                        </div>
+                      ))}
+                  </details>
+                )}
+                {s.coverage && (
+                  <details className="coverage">
+                    <summary>AI service suggestions</summary>
+                    <small>
+                      AI suggestions based on the services and checks you shared
+                    </small>
+                    <div className="grid">
+                      {s.coverage.services.map((item) => (
+                        <article key={item.service}>
+                          <small>
+                            {item.target
+                              ? "Current test target"
+                              : "Needs separate setup"}
+                          </small>
+                          <b>{item.service}</b>
+                          <span>{item.purpose}</span>
+                          <strong>{item.question}</strong>
+                        </article>
+                      ))}
+                    </div>
+                    <p>
+                      <b>Consider adding</b> · {s.coverage.missing_check}
+                    </p>
+                  </details>
+                )}
+                {q.length > 0 && (
+                  <small>
+                    {results.length} of {q.length} reviewed ·{" "}
+                    {s.mode === "describe"
+                      ? "Custom test"
+                      : s.mode === "custom"
+                        ? "Custom order"
+                        : "AI-guided"}
+                  </small>
+                )}
+                {q.map((x, i) => (
+                  <div className="line" key={i}>
+                    <b>
+                      {i + 1}　{name(x.fault)}
+                    </b>
+                    {outcome(x.outcome)} {x.status}{" "}
+                    {x.repair && " · Repair " + x.repair}
+                  </div>
+                ))}
+                {s.memory && (
+                  <details>
+                    <summary>
+                      Previous findings shared for planning ·{" "}
+                      {s.previous?.length || 0}
+                    </summary>
+                    {s.previous?.length
+                      ? s.previous.map((x, i) => (
+                          <p key={i}>
+                            {name(x.fault)} · {x.cause}
+                          </p>
+                        ))
+                      : "No matching findings retrieved."}
+                  </details>
+                )}
+                {page === 3 && (
+                  <details>
+                    <summary>Full investigation timeline</summary>
+                    {run.events
+                      .filter(
+                        (e) =>
+                          (!e.call_number || !e.model) &&
+                          !e.parameters &&
+                          !e.result &&
+                          !e.job,
+                      )
+                      .map((e, i) => (
+                        <small key={i}>
+                          {e.time}s　{e.label}
+                        </small>
+                      ))}
+                  </details>
+                )}
+              </section>
             )}
-            {pending && (
+            {page === 3 && results.length > 0 && (
+              <div className="report-link">
+                <span>
+                  {results.length} of {q.length} reviewed
+                </span>
+                <button onClick={() => go(4)}>
+                  View results <ArrowRight />
+                </button>
+              </div>
+            )}
+            {page === 3 && pending && (
               <section
                 className="approval"
                 role="region"
@@ -1423,7 +1530,7 @@ function Desk({ app, page, go, token, saveToken, children }: any) {
                 )}
               </section>
             )}
-            {top && (
+            {page === 3 && top && (
               <MapView
                 t={top}
                 active={current?.status === "Running"}
@@ -1431,17 +1538,40 @@ function Desk({ app, page, go, token, saveToken, children }: any) {
               />
             )}
             {page === 4 && (
-              <h2>
-                Review findings · {results.filter((r) => r.finding).length}{" "}
-                completed analyses
-              </h2>
+              <>
+                <div className="report-link">
+                  <button onClick={() => go(3)}>View investigation</button>
+                  {!running && (
+                    <a
+                      href={"/api/runs/" + run.id}
+                      download="investigation.json"
+                    >
+                      Export JSON ↓
+                    </a>
+                  )}
+                </div>
+                {!results.length && pending && !s.experiment && (
+                  <section>
+                    Review the proposed test in Investigations to collect
+                    results.
+                  </section>
+                )}
+                {!results.length && !s.baseline && (
+                  <section>
+                    {running
+                      ? "Waiting for the first checks."
+                      : "This run has no measurements."}
+                  </section>
+                )}
+                {results.map(report)}
+              </>
             )}
-            {results.map(report)}
-            {!complete &&
+            {(page === 4 || !results.length) &&
+              !complete &&
               s.baseline &&
               (!pending || s.experiment) &&
               report(s, -1)}
-            <Technical run={run} />
+            {page === 3 && <Technical run={run} />}
             {!running && planner}
           </>
         ))}
