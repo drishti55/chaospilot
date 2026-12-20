@@ -824,6 +824,9 @@ export function Result({ s, t, replay, followUp }: any) {
                   : "No checks passed"}
         </b>
       </header>
+      {s.analysis_unavailable && (
+        <p role="status">AI couldn’t explain this test. The measured results are shown below.</p>
+      )}
       <TestStory s={s} t={t} />
       <details>
         <summary>Check details</summary>

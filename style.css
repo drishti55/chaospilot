@@ -733,3 +733,24 @@ td {
 }
 .coverage article b { color: #00695f; font-size: 1.15rem; }
 .coverage article strong { margin-top: .4rem; }
+
+.request-box {
+  display: grid;
+  gap: .65rem;
+  background: #f2faf9;
+  padding: 1rem;
+  margin: 1rem 0;
+  border-radius: .8rem;
+  overflow-wrap: anywhere;
+}
+.request-box label { font-weight: 700; }
+.request-box textarea {
+  font: inherit;
+  color: inherit;
+  padding: .85rem;
+  border: 1px solid #a4bfc1;
+  border-radius: .55rem;
+  width: 100%;
+  resize: vertical;
+}
+.request-box > button { justify-self: start; }

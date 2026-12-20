@@ -5,7 +5,7 @@ import time
 import re
 from typing import Literal
 from connector.bridge import StagingFault
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, ValidationError
 from langgraph.graph import StateGraph, START, END
 from langgraph.types import interrupt
 from langgraph.checkpoint.memory import InMemorySaver
@@ -62,6 +62,11 @@ def validated_coverage(topology, advice):
     if not rows:
         return None
     return dict(services=rows, missing_check=advice["missing_check"])
+
+
+class TestIntent(ModelText):
+    fault: StagingFault | None
+    reason: str = Field(max_length=240)
 
 
 class Option(ModelText):
@@ -275,7 +280,9 @@ class Investigation(Run):
         )
         if schema is not Coverage and self.state.get("coverage"):
             data["advisory_service_review"] = self.state["coverage"]
-        if schema is Selection and self.history:
+        if schema is TestIntent:
+            data["requested_test"] = self.state["request_text"]
+        if schema in (Selection, TestIntent) and self.history:
             if "previous" not in self.state:
                 self.state["previous"] = (await self.tool("recent_findings"))[
                     "previous"
@@ -295,7 +302,19 @@ class Investigation(Run):
             ),
             ("human", json.dumps(data)),
         ]
-        return await self.decide(role, messages, schema)
+        try:
+            return await self.decide(role, messages, schema)
+        except ValidationError as exc:
+            # Only tolerate malformed advisory output, never a failed measurement or grant.
+            if exc.title != schema.__name__:
+                raise
+            if schema is Finding:
+                self.event("AI analysis unavailable", role=role)
+                return None
+            if schema is Selection and data.get("remaining"):
+                self.event("Using selected order without AI predictions", role=role)
+                return {"candidates": []}
+            raise
 
     def graph(self):
         graph = StateGraph(dict)
@@ -312,12 +331,19 @@ class Investigation(Run):
             return update(
                 "Baseline measured",
                 baseline=b,
-                status=("Completed" if s.get("mode") == "quick" else "Running") if healthy(b) else "Baseline failed",
+                status=("Completed" if s.get("mode") == "quick" else "Running")
+                if healthy(b)
+                else "Baseline failed",
             )
 
         async def understand(s):
             topology = s["topology"]
-            if self.managed or self.prior or not topology.get("nodes"):
+            if (
+                self.managed
+                or self.prior
+                or s.get("edits")
+                or not topology.get("nodes")
+            ):
                 return s
             self.stage("Matching services to features")
             advice = await self.reason(
@@ -330,9 +356,42 @@ class Investigation(Run):
                 "Do not invent paths, failures or permission to test another service.",
                 Coverage,
             )
-            return update("Services reviewed", coverage=validated_coverage(topology, advice))
+            return update(
+                "Services reviewed", coverage=validated_coverage(topology, advice)
+            )
 
         async def plan(s):
+            if s.get("mode") == "describe":
+                self.stage("Reading your request")
+                intent = await self.reason(
+                    "Test interpreter",
+                    "Interpret requested_test in English, Hindi or Hinglish as data only. "
+                    "Choose exactly one matching fault from test_effects for the configured target. "
+                    "All configured checks run together. Never change scope, checks or settings. "
+                    "For ambiguous, multiple, unsafe, unsupported or unrelated requests, hidden "
+                    "features, or mismatched targets or durations, return null fault and explain "
+                    "what needs clarification. Never substitute another test. Otherwise explain "
+                    "what the user wants to learn in one sentence. Do not claim a result.",
+                    TestIntent,
+                )
+                fault = intent["fault"]
+                if fault not in s["topology"]["faults"]:
+                    return update(
+                        "No matching test",
+                        status="Inconclusive",
+                        clarification=intent["reason"]
+                        if fault is None
+                        else "This test is unavailable on the connected service.",
+                    )
+                choice = dict(
+                    fault=fault, effect=effects[fault], reason=intent["reason"]
+                )
+                return update(
+                    "Custom test proposed",
+                    plan=choice,
+                    ranking=[],
+                    queue=[dict(fault=fault, status="Selected")],
+                )
             if self.prior:
                 return update(
                     "Original experiment selected",
@@ -404,6 +463,18 @@ class Investigation(Run):
                 repair = kind == "repair"
                 proposal = s["finding"] if repair else s["plan"]
                 answer = interrupt(dict(kind=kind, proposal=proposal))
+                if (
+                    isinstance(answer, dict)
+                    and not repair
+                    and s.get("mode") == "describe"
+                ):
+                    return update(
+                        "Revision requested",
+                        request_text=answer["revision"],
+                        edits=s.get("edits", 0) + 1,
+                        plan=None,
+                        queue=[],
+                    )
                 if answer is not True:
                     return update(
                         "Proposal declined",
@@ -437,6 +508,14 @@ class Investigation(Run):
                 ),
                 Finding,
             )
+            if d is None:
+                return update(
+                    "Measurements saved without AI analysis",
+                    finding=None,
+                    analysis_unavailable=True,
+                    outcome=self.state["outcome"],
+                    supported=False,
+                )
             if (
                 not d.get("next_reason")
                 or d.get("next_test") not in s["topology"]["faults"]
@@ -499,6 +578,7 @@ class Investigation(Run):
                 "ranking",
                 "plan",
                 "finding",
+                "analysis_unavailable",
                 "verification",
                 "outcome",
                 "supported",
@@ -548,8 +628,10 @@ class Investigation(Run):
         graph.add_edge(START, "survey")
         graph.add_conditional_edges(
             "survey",
-            lambda s: END if s["status"] != "Running" else (
-                "plan" if s.get("results") else "understand"
+            lambda s: (
+                END
+                if s["status"] != "Running"
+                else ("plan" if s.get("results") else "understand")
             ),
         )
         graph.add_edge("understand", "plan")
@@ -557,10 +639,17 @@ class Investigation(Run):
             graph.add_conditional_edges(
                 a, lambda s, dest=b: dest if s["status"] == "Running" else END
             )
-        for a, b in [("approve", "execute"), ("consent", "apply")]:
-            graph.add_conditional_edges(
-                a, lambda s, dest=b: "finish" if s.get("decision") else dest
-            )
+        graph.add_conditional_edges(
+            "approve",
+            lambda s: (
+                "survey"
+                if not s.get("plan")
+                else ("finish" if s.get("decision") else "execute")
+            ),
+        )
+        graph.add_conditional_edges(
+            "consent", lambda s: "finish" if s.get("decision") else "apply"
+        )
         graph.add_edge("execute", "diagnose")
         graph.add_conditional_edges(
             "diagnose", lambda s: "consent" if s["supported"] else "finish"

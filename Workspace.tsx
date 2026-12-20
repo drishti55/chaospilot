@@ -455,6 +455,8 @@ function Desk({ app, page, go, token, children }: any) {
     [imports, setImports] = useState<any[]>([]),
     [objective, goal] = useState("availability"),
     [memory, remember] = useState(false),
+    [requestText, writeRequest] = useState(""),
+    [edit, setEdit] = useState<any>(null),
     [mode, choose] = useState("guided"),
     [tests, set] = useState<string[]>([]),
     [err, warn] = useState(""),
@@ -543,7 +545,13 @@ function Desk({ app, page, go, token, children }: any) {
           (replay
             ? "&replay=" + run.id + (index >= 0 ? "&item=" + index : "")
             : ""),
-        quick ? {mode: "quick", tests: [], memory: false} : replay ? { memory: false } : { mode, memory, tests: selected },
+        quick
+          ? { mode: "quick", tests: [], memory: false }
+          : replay
+            ? { memory: false }
+            : mode === "describe"
+              ? { mode, memory, request_text: requestText.trim() }
+              : { mode, memory, tests: selected },
       );
       go(3);
       const r = await api("runs/" + job.id);
@@ -552,13 +560,15 @@ function Desk({ app, page, go, token, children }: any) {
       setHistory(await api(path));
     });
   }
-  function decide(approve: boolean, skip = false) {
+  function decide(approve: boolean, skip = false, revision?: string) {
     act(async () => {
       await api("runs/" + run.id + "/decision", {
         token: pending.token,
+        revision,
         approve,
         skip,
       });
+      setEdit(null);
       setRun(await api("runs/" + run.id));
     });
   }
@@ -782,14 +792,27 @@ function Desk({ app, page, go, token, children }: any) {
       )}
       {page === 2 && t && (
         <>
-          {!managed && <section>
-            <header>
-              <h2>Quick check</h2>
-              <button disabled={!online || busy || running} onClick={() => start(undefined, true)}>Check now</button>
-            </header>
-            <p>Check the connected features once without slowing or interrupting traffic.</p>
-            <small>For a failure test, choose a goal below. AI will review the connected services before you approve anything.</small>
-          </section>}
+          {!managed && (
+            <section>
+              <header>
+                <h2>Quick check</h2>
+                <button
+                  disabled={!online || busy || running}
+                  onClick={() => start(undefined, true)}
+                >
+                  Check now
+                </button>
+              </header>
+              <p>
+                Check the connected features once without slowing or
+                interrupting traffic.
+              </p>
+              <small>
+                For a failure test, choose a goal below. AI will review the
+                connected services before you approve anything.
+              </small>
+            </section>
+          )}
           <section>
             <h2>1　What matters most?</h2>
             <div className="grid">
@@ -838,89 +861,129 @@ function Desk({ app, page, go, token, children }: any) {
           <section>
             <h2>2　Choose your tests</h2>
             <div className="row">
-              {["guided", "custom"].map((k) => (
+              {["guided", "describe", "custom"].map((k) => (
                 <button
                   key={k}
                   aria-pressed={mode === k}
                   className={mode === k ? "chosen" : ""}
                   onClick={() => choose(k)}
                 >
-                  {k === "guided" ? "AI-guided" : "Custom order"}
+                  {k === "guided"
+                    ? "AI-guided"
+                    : k === "describe"
+                      ? "Custom test"
+                      : "Custom order"}
                 </button>
               ))}
             </div>
-            <p>
-              {mode === "guided"
-                ? "Let AI pick one test or choose several for AI to put in order."
-                : "Pick your tests and set their order."}{" "}
-              Each test requires your approval.
-            </p>
-            <header>
-              <b>Target · {t.target}</b>
-              <button
-                onClick={() => set(selected.length === list.length ? [] : list)}
-              >
-                {selected.length === list.length
-                  ? "Clear selection"
-                  : "Select all available tests"}
-              </button>
-            </header>
-            {!list.length && (
-              <p>No permitted tests. Review the connector policy.</p>
-            )}
-            <div className="grid">
-              {list.map((f) => {
-                const Icon = catalog[f][3];
-                return (
-                  <label
-                    key={f}
-                    className={selected.includes(f) ? "chosen" : ""}
-                  >
-                    <b>
-                      <Icon />
-                      {name(f)}
-                      <input
-                        type="checkbox"
-                        checked={selected.includes(f)}
-                        onChange={() =>
-                          set(
-                            selected.includes(f)
-                              ? selected.filter((v) => v !== f)
-                              : [...selected, f],
-                          )
-                        }
-                      />
-                    </b>
-                    <Scope t={t} f={f} />
-                  </label>
-                );
-              })}
-            </div>
-            {selected.map((f, i) => (
-              <div className="line" key={f}>
-                {i + 1}　{name(f)}
-                {mode === "custom" && (
-                  <span>
-                    {[-1, 1].map((d) => (
-                      <button
-                        key={d}
-                        aria-label={
-                          (d < 0 ? "Move up " : "Move down ") + name(f)
-                        }
-                        disabled={!selected[i + d]}
-                        onClick={() => {
-                          const copy = [...selected];
-                          copy.splice(i + d, 0, ...copy.splice(i, 1));
-                          set(copy);
-                        }}
-                      >
-                        {d < 0 ? <ChevronUp /> : <ChevronDown />}
-                      </button>
-                    ))}
-                  </span>
-                )}
+            {mode === "describe" ? (
+              <div className="request-box">
+                <label htmlFor="request-text">
+                  What would you like to test?
+                </label>
+                <textarea
+                  id="request-text"
+                  maxLength={500}
+                  rows={3}
+                  placeholder={
+                    managed
+                      ? "What if delivery estimates are slow?"
+                      : "Connection slow ho jaye toh app kaam karegi?"
+                  }
+                  value={requestText}
+                  onChange={(e) => writeRequest(e.target.value)}
+                />
+                <small>
+                  Describe one scenario in English or Hinglish. Your text goes
+                  to the AI and is saved in the report. Leave out passwords and
+                  tokens.
+                </small>
+                <p>
+                  Available for {t.target} · {list.map(name).join(" · ")}
+                </p>
+                <small>
+                  We’ll check normal responses first. You review the plan before
+                  any interruption.
+                </small>
               </div>
-            ))}
+            ) : (
+              <>
+                <p>
+                  {mode === "guided"
+                    ? "Let AI pick one test or choose several for AI to put in order."
+                    : "Pick your tests and set their order."}{" "}
+                  Each test requires your approval.
+                </p>
+                <header>
+                  <b>Target · {t.target}</b>
+                  <button
+                    onClick={() =>
+                      set(selected.length === list.length ? [] : list)
+                    }
+                  >
+                    {selected.length === list.length
+                      ? "Clear selection"
+                      : "Select all available tests"}
+                  </button>
+                </header>
+                {!list.length && (
+                  <p>No permitted tests. Review the connector policy.</p>
+                )}
+                <div className="grid">
+                  {list.map((f) => {
+                    const Icon = catalog[f][3];
+                    return (
+                      <label
+                        key={f}
+                        className={selected.includes(f) ? "chosen" : ""}
+                      >
+                        <b>
+                          <Icon />
+                          {name(f)}
+                          <input
+                            type="checkbox"
+                            checked={selected.includes(f)}
+                            onChange={() =>
+                              set(
+                                selected.includes(f)
+                                  ? selected.filter((v) => v !== f)
+                                  : [...selected, f],
+                              )
+                            }
+                          />
+                        </b>
+                        <Scope t={t} f={f} />
+                      </label>
+                    );
+                  })}
+                </div>
+                {selected.map((f, i) => (
+                  <div className="line" key={f}>
+                    {i + 1}　{name(f)}
+                    {mode === "custom" && (
+                      <span>
+                        {[-1, 1].map((d) => (
+                          <button
+                            key={d}
+                            aria-label={
+                              (d < 0 ? "Move up " : "Move down ") + name(f)
+                            }
+                            disabled={!selected[i + d]}
+                            onClick={() => {
+                              const copy = [...selected];
+                              copy.splice(i + d, 0, ...copy.splice(i, 1));
+                              set(copy);
+                            }}
+                          >
+                            {d < 0 ? <ChevronUp /> : <ChevronDown />}
+                          </button>
+                        ))}
+                      </span>
+                    )}
+                  </div>
+                ))}
+              </>
+            )}
           </section>
           <section>
             <h2>3　Choose what AI can use</h2>
@@ -948,11 +1011,13 @@ function Desk({ app, page, go, token, children }: any) {
                   busy ||
                   running ||
                   !list.length ||
+                  (mode === "describe" && !requestText.trim()) ||
                   (mode === "custom" && !selected.length)
                 }
                 onClick={() => start()}
               >
-                Start investigation <ArrowRight />
+                {mode === "describe" ? "Create AI plan" : "Start investigation"}{" "}
+                <ArrowRight />
               </button>
             </header>
           </section>
@@ -1051,70 +1116,132 @@ function Desk({ app, page, go, token, children }: any) {
                   </a>
                 )}
               </header>
+              {s.request_text && (
+                <div className="request-box">
+                  <b>Your request</b>
+                  <span>{s.request_text}</span>
+                  {s.clarification && (
+                    <>
+                      <strong>No matching test ran</strong>
+                      <span>{s.clarification}</span>
+                      <button
+                        onClick={() => {
+                          writeRequest(s.request_text);
+                          choose("describe");
+                          go(2);
+                        }}
+                      >
+                        Edit request
+                      </button>
+                    </>
+                  )}
+                  {s.plan && (
+                    <>
+                      <b>AI plan · {name(s.plan.fault)}</b>
+                      <span>{s.plan.reason}</span>
+                    </>
+                  )}
+                </div>
+              )}
               {s.cleanup_notice && <p role="alert">{s.cleanup_notice}</p>}
               {s.error && (
                 <p role="alert">
-                  {s.error} · Review technical details and check the connector
-                  before retrying.
+                  {s.error === "ValidationError" && s.experiment && s.recovery && !s.finding
+                    ? "The checks ran, but analysis stopped. Review the measurements below and start a new run for the remaining tests."
+                    : s.error + " · Review technical details before retrying."}
                 </p>
               )}
-              {s.mode === "quick" ? <p>Read-only check · No interruption</p> : <ol className="steps">
-                {[
-                  "Normal checks",
-                  "Plan",
-                  "Decision",
-                  "Test",
-                  "Recovery",
-                  "Analysis",
-                ].map((label, i) => {
-                  const done = [
-                    s.baseline,
-                    s.plan,
-                    s.experiment_approved || s.decision,
-                    s.experiment,
-                    s.recovery,
-                    s.finding,
-                  ];
-                  const next = done.findIndex((v) => !v);
-                  return (
-                    <li
-                      key={label}
-                      className={
-                        done[i] ? "done" : running && next === i ? "now" : ""
-                      }
-                    >
-                      {done[i] ? "✓ " : i + 1 + " "}
-                      {label}
-                    </li>
-                  );
-                })}
-              </ol>}
-              {run.events.some(e => e.call_number) && <details>
-                <summary>AI activity · {run.events.filter(e => e.call_number).length} model responses</summary>
-                {run.events.filter(e => e.call_number).map(e =>
-                  <div className="line" key={e.call_number}>
-                    <b>{e.label}</b>
-                    <span>{e.tools?.map(t => t.name).join(", ") || "No tool selected"}</span>
-                    <small>{e.model} · {e.ms} ms</small>
-                  </div>)}
-              </details>}
-              {s.coverage && <div className="coverage">
-                <h3>What should we test?</h3>
-                <small>AI suggestions based on the services and checks you shared</small>
-                <div className="grid">
-                  {s.coverage.services.map(item => <article key={item.service}>
-                    <small>{item.target ? "Current test target" : "Needs separate setup"}</small>
-                    <b>{item.service}</b>
-                    <span>{item.purpose}</span>
-                    <strong>{item.question}</strong>
-                  </article>)}
+              {s.mode === "quick" ? (
+                <p>Read-only check · No interruption</p>
+              ) : (
+                <ol className="steps">
+                  {[
+                    "Normal checks",
+                    "Plan",
+                    "Decision",
+                    "Test",
+                    "Recovery",
+                    s.analysis_unavailable ? "Results only" : "Analysis",
+                  ].map((label, i) => {
+                    const done = [
+                      s.baseline,
+                      s.plan,
+                      s.experiment_approved || s.decision,
+                      s.experiment,
+                      s.recovery,
+                      s.finding || s.analysis_unavailable,
+                    ];
+                    const next = done.findIndex((v) => !v);
+                    return (
+                      <li
+                        key={label}
+                        className={
+                          done[i] ? "done" : running && next === i ? "now" : ""
+                        }
+                      >
+                        {done[i] ? "✓ " : i + 1 + " "}
+                        {label}
+                      </li>
+                    );
+                  })}
+                </ol>
+              )}
+              {run.events.some((e) => e.call_number) && (
+                <details>
+                  <summary>
+                    AI activity ·{" "}
+                    {run.events.filter((e) => e.call_number).length} model
+                    responses
+                  </summary>
+                  {run.events
+                    .filter((e) => e.call_number)
+                    .map((e) => (
+                      <div className="line" key={e.call_number}>
+                        <b>{e.label}</b>
+                        <span>
+                          {e.tools?.map((t) => t.name).join(", ") ||
+                            "No tool selected"}
+                        </span>
+                        <small>
+                          {e.model} · {e.ms} ms
+                        </small>
+                      </div>
+                    ))}
+                </details>
+              )}
+              {s.coverage && (
+                <div className="coverage">
+                  <h3>What should we test?</h3>
+                  <small>
+                    AI suggestions based on the services and checks you shared
+                  </small>
+                  <div className="grid">
+                    {s.coverage.services.map((item) => (
+                      <article key={item.service}>
+                        <small>
+                          {item.target
+                            ? "Current test target"
+                            : "Needs separate setup"}
+                        </small>
+                        <b>{item.service}</b>
+                        <span>{item.purpose}</span>
+                        <strong>{item.question}</strong>
+                      </article>
+                    ))}
+                  </div>
+                  <p>
+                    <b>Consider adding</b> · {s.coverage.missing_check}
+                  </p>
                 </div>
-                <p><b>Consider adding</b> · {s.coverage.missing_check}</p>
-              </div>}
+              )}
               {q.length > 0 && (
                 <small>
                   {results.length} of {q.length} reviewed ·{" "}
-                  {s.mode === "custom" ? "Custom order" : "AI-guided"}
+                  {s.mode === "describe"
+                    ? "Custom test"
+                    : s.mode === "custom"
+                      ? "Custom order"
+                      : "AI-guided"}
                 </small>
               )}
               {q.map((x, i) => (
@@ -1180,23 +1307,70 @@ function Desk({ app, page, go, token, children }: any) {
                   repair={repair}
                   proposal={proposal}
                 />
-                <div className="row">
-                  <button
-                    disabled={busy || !online}
-                    className="primary"
-                    onClick={() => decide(true)}
-                  >
-                    {repair ? "Try fix and retest" : "Approve test"}
-                  </button>
-                  <button disabled={busy} onClick={() => decide(false)}>
-                    Reject
-                  </button>
-                  {!repair && (
-                    <button disabled={busy} onClick={() => decide(false, true)}>
-                      Skip
+                {edit && edit.token === pending.token && !repair ? (
+                  <div className="request-box">
+                    <label htmlFor="edit-test">Change your request</label>
+                    <textarea
+                      id="edit-test"
+                      rows={3}
+                      maxLength={500}
+                      value={edit.text}
+                      onChange={(e) =>
+                        setEdit({ ...edit, text: e.target.value })
+                      }
+                    />
+                    <small>
+                      Write the full request. We’ll check normal responses again
+                      and ask for fresh approval.
+                    </small>
+                    <div className="row">
+                      <button
+                        className="primary"
+                        disabled={busy || !online || !edit.text.trim()}
+                        onClick={() => decide(false, false, edit.text.trim())}
+                      >
+                        Update AI plan
+                      </button>
+                      <button disabled={busy} onClick={() => setEdit(null)}>
+                        Cancel edit
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="row">
+                    <button
+                      disabled={busy || !online}
+                      className="primary"
+                      onClick={() => decide(true)}
+                    >
+                      {repair ? "Try fix and retest" : "Approve test"}
                     </button>
-                  )}
-                </div>
+                    {!repair && s.mode === "describe" && (s.edits || 0) < 3 && (
+                      <button
+                        disabled={busy}
+                        onClick={() =>
+                          setEdit({
+                            token: pending.token,
+                            text: s.request_text,
+                          })
+                        }
+                      >
+                        Change
+                      </button>
+                    )}
+                    <button disabled={busy} onClick={() => decide(false)}>
+                      Reject
+                    </button>
+                    {!repair && s.mode !== "describe" && (
+                      <button
+                        disabled={busy}
+                        onClick={() => decide(false, true)}
+                      >
+                        Skip
+                      </button>
+                    )}
+                  </div>
+                )}
               </section>
             )}
             {top && (

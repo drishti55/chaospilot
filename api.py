@@ -15,7 +15,7 @@ from sqlalchemy import (
     update,
 )
 from connected import install
-from investigation import Investigation
+from investigation import Investigation, credential
 from typing import Literal
 from connector.bridge import StagingFault
 import parcel, bridge
@@ -74,10 +74,17 @@ class Created(Schema):
     id: str
 
 
+def clean_request(text):
+    if not text.strip() or credential.search(text):
+        raise HTTPException(422, "Describe a test without tokens or passwords.")
+    return text.strip()
+
+
 class Plan(Schema):
+    request_text: str = Field(default="", max_length=500)
     tests: list[StagingFault] = Field(default_factory=list, max_length=3)
     memory: StrictBool = False
-    mode: Literal["guided", "custom", "quick"] = "guided"
+    mode: Literal["guided", "custom", "quick", "describe"] = "guided"
 
 
 class Summary(Created):
@@ -213,15 +220,25 @@ async def start(
     item: int | None = None,
     objective: Literal["availability", "latency", "correctness"] = "availability",
 ) -> dict:
-    if plan.mode != "quick" and not (os.getenv("MODEL_KEY") or os.getenv("GROQ_API_KEY")):
+    if plan.mode != "quick" and not (
+        os.getenv("MODEL_KEY") or os.getenv("GROQ_API_KEY")
+    ):
         raise HTTPException(
             503, "Set MODEL_KEY in .env and restart to enable cloud investigations."
         )
     owner = req.state.owner
     if not req.cookies.get("pilot"):
         raise HTTPException(403, "Load the dashboard first")
-    if plan.mode == "quick" and (not application or application == "parcel" or replay or plan.tests):
-        raise HTTPException(422, "Quick checks require a staging connector and no faults.")
+    if plan.mode == "describe":
+        if not application or replay or plan.tests:
+            raise HTTPException(422, "Describe one new application test.")
+        plan.request_text = clean_request(plan.request_text)
+    if plan.mode == "quick" and (
+        not application or application == "parcel" or replay or plan.tests
+    ):
+        raise HTTPException(
+            422, "Quick checks require a staging connector and no faults."
+        )
     prior = None
     if replay:
         if not application or application == "parcel":
@@ -305,6 +322,8 @@ async def start(
             selected=[prior["plan"]["fault"]] if prior else plan.tests,
             mode=plan.mode,
         )
+        if plan.mode == "describe":
+            r.state["request_text"] = plan.request_text
         if prior:
             r.prior = prior
             r.state.update(
@@ -379,6 +398,7 @@ async def events(req: Request, id: str):
 
 
 class Decision(Schema):
+    revision: str | None = Field(default=None, max_length=500)
     token: str
     approve: StrictBool
     skip: StrictBool = False
@@ -390,6 +410,16 @@ async def decision(req: Request, id: str, d: Decision) -> dict:
     r = active.get(id)
     if not r or not r.pending or r.pending["token"] != d.token:
         raise HTTPException(409, "Approval expired")
+    if d.revision is not None:
+        if (
+            d.approve
+            or d.skip
+            or r.pending["kind"] != "experiment"
+            or r.state.get("mode") != "describe"
+            or r.state.get("edits", 0) >= 3
+        ):
+            raise HTTPException(422, "This plan cannot be revised.")
+        d.revision = clean_request(d.revision)
     if d.skip and (
         d.approve
         or r.pending["kind"] != "experiment"
@@ -407,7 +437,13 @@ async def decision(req: Request, id: str, d: Decision) -> dict:
         )
     r.pending = None
     r.event("Human decision", approve=d.approve, skip=d.skip)
-    r.answer.put_nowait("skip" if d.skip else d.approve)
+    r.answer.put_nowait(
+        {"revision": d.revision}
+        if d.revision is not None
+        else "skip"
+        if d.skip
+        else d.approve
+    )
     return {"accepted": True}
 
 

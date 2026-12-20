@@ -265,7 +265,17 @@ def test_untrusted_history(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize(
-    "mode", ["reject", "skip", "cancel", "recovery", "both", "adaptive"]
+    "mode",
+    [
+        "reject",
+        "skip",
+        "cancel",
+        "recovery",
+        "both",
+        "adaptive",
+        "invalid_analysis",
+        "invalid_recovery",
+    ],
 )
 def test_customer_queue(mode):
     import json
@@ -277,7 +287,9 @@ def test_customer_queue(mode):
 
         async def measure(self, fault):
             calls.append(fault)
-            passed = not fault and not (mode == "recovery" and len(calls) == 3)
+            passed = not fault and not (
+                mode in ("recovery", "invalid_recovery") and len(calls) == 3
+            )
             return dict(
                 valid=True,
                 total=1,
@@ -302,28 +314,39 @@ def test_customer_queue(mode):
             return [dict(fault="latency", cause="prior")]
 
         faults = ["latency", "disconnect"]
-        if mode == "adaptive":
+        if mode in ("adaptive", "invalid_analysis"):
             faults.append("intermittent")
         expected = (
-            ["latency", "intermittent", "disconnect"] if mode == "adaptive" else faults
+            ["latency", "intermittent", "disconnect"]
+            if mode in ("adaptive", "invalid_analysis")
+            else faults
         )
         run = Investigation(
             "q",
             lambda r: None,
             "app",
             adapter,
-            dict(faults=faults, nodes={"app": {}, "relay": {}}, target="app", relay="relay"),
+            dict(
+                faults=faults,
+                nodes={"app": {}, "relay": {}},
+                target="app",
+                relay="relay",
+            ),
             "availability",
             history if mode == "both" else None,
             faults,
-            "guided" if mode == "adaptive" else "custom",
+            "guided" if mode in ("adaptive", "invalid_analysis") else "custom",
         )
 
         async def decide(role, messages, schema):
             if schema is Coverage:
-                return dict(services=[dict(service=x, purpose="search", question="Does it work?")
-                                      for x in ("app", "relay", "unknown", "app")],
-                            missing_check="Search for a project")
+                return dict(
+                    services=[
+                        dict(service=x, purpose="search", question="Does it work?")
+                        for x in ("app", "relay", "unknown", "app")
+                    ],
+                    missing_check="Search for a project",
+                )
             if schema is Selection:
                 data = json.loads(messages[1][1])
                 advice = data["advisory_service_review"]["services"]
@@ -347,6 +370,8 @@ def test_customer_queue(mode):
                         for f in faults
                     ]
                 )
+            if mode.startswith("invalid_") and not run.state["results"]:
+                schema.model_validate({"policy": "unsupported"})
             return dict(
                 cause="delay",
                 policy="manual",
@@ -374,22 +399,33 @@ def test_customer_queue(mode):
                 if not index and mode in ("reject", "skip")
                 else True
             )
-            if mode == "recovery":
+            if mode in ("recovery", "invalid_recovery"):
                 break
         await task
         assert all(
             "next_test" not in (x["finding"] or {}) for x in run.state["results"]
         )
+        if mode.startswith("invalid_"):
+            first = run.state["results"][0]
+            assert first["analysis_unavailable"] and not first["finding"]
+            assert first["experiment"]["rows"][0]["ms"] == 400
+            if mode == "invalid_analysis":
+                assert len(tokens) == 3
+                assert run.state["results"][1]["finding"]["cause"] == "delay"
         assert adapter.closed and not run.grant
         assert len(memory) == int(mode == "both")
-        assert run.state["status"] == {"recovery": "Paused", "cancel": "Cancelled"}.get(
-            mode, "Completed"
-        )
+        assert run.state["status"] == {
+            "recovery": "Paused",
+            "invalid_recovery": "Paused",
+            "cancel": "Cancelled",
+        }.get(mode, "Completed")
         assert [c for c in calls if c] == {
             "cancel": [],
             "recovery": ["latency"],
             "both": faults,
             "adaptive": expected,
+            "invalid_analysis": expected,
+            "invalid_recovery": ["latency"],
         }.get(mode, ["disconnect"])
 
     calls = []
@@ -551,6 +587,7 @@ def test_gitea_profile_scope():
         with pytest.raises(ValidationError):
             Policy.model_validate({**p.model_dump(), **changes})
 
+
 def test_quick_check_only_reads_baseline():
     from investigation import Investigation
 
@@ -564,8 +601,15 @@ def test_quick_check_only_reads_baseline():
             calls.append(fault)
             return dict(valid=True, total=1, passed=1, rows=[dict(passed=True)])
 
-    run = Investigation("quick", lambda r: None, "app", Adapter(),
-                        dict(faults=["latency"]), "availability", mode="quick")
+    run = Investigation(
+        "quick",
+        lambda r: None,
+        "app",
+        Adapter(),
+        dict(faults=["latency"]),
+        "availability",
+        mode="quick",
+    )
     asyncio.run(asyncio.wait_for(run.run(), 5))
     assert calls == [None]
     assert run.state["status"] == "Completed"
@@ -576,17 +620,113 @@ def test_setup_scoped_services_and_multiple_checks(monkeypatch, tmp_path):
     import json
     from connector import setup
     from connector.compose import Policy
-    services = {"web": {"depends_on": {"db": {}, "private": {}}},
-                "db": {"labels": {"chaospilot.environment": "staging"}}, "private": {}}
-    answers = iter(["web", "db", "example", "3000", "/search", "", "250",
-                    "/version", "version", "150", "", "y"])
+
+    services = {
+        "web": {"depends_on": {"db": {}, "private": {}}},
+        "db": {"labels": {"chaospilot.environment": "staging"}},
+        "private": {},
+    }
+    answers = iter(
+        [
+            "web",
+            "db",
+            "example",
+            "3000",
+            "/search",
+            "",
+            "250",
+            "/version",
+            "version",
+            "150",
+            "",
+            "y",
+        ]
+    )
     monkeypatch.chdir(tmp_path)
     (tmp_path / "compose.yaml").touch()
     monkeypatch.setattr(setup.sys, "argv", ["setup", "compose.yaml"])
-    monkeypatch.setattr(setup, "docker", lambda *args: json.dumps({"services": services}))
+    monkeypatch.setattr(
+        setup, "docker", lambda *args: json.dumps({"services": services})
+    )
     monkeypatch.setattr("builtins.input", lambda _: next(answers))
     setup.main()
     p = Policy.model_validate_json((tmp_path / "staging.json").read_text())
     assert p.services == ["web", "pilot-relay", "db"]
     assert [x.max_ms for x in p.probes] == [250, 150]
     assert p.faults == ["latency", "disconnect", "intermittent"]
+
+
+@pytest.mark.parametrize(
+    "action", ["approve", "reject", "change", "unsupported", "ambiguous"]
+)
+def test_described_plan(action):
+    import json
+    from investigation import Investigation, TestIntent
+
+    calls = []
+
+    class Adapter:
+        def reset(self):
+            pass
+
+        async def measure(self, fault):
+            calls.append(fault)
+            return dict(
+                valid=True,
+                total=1,
+                passed=1,
+                rows=[dict(probe=0, passed=True, correct=True, status=200, ms=10)],
+            )
+
+    async def check():
+        run = Investigation(
+            "typed",
+            lambda _: None,
+            "app",
+            Adapter(),
+            dict(faults=["latency", "disconnect"]),
+            "availability",
+            mode="describe",
+        )
+        run.state["request_text"] = "connection slow ho toh?"
+
+        async def decide(role, messages, schema):
+            if schema is TestIntent:
+                text = json.loads(messages[1][1])["requested_test"]
+                f = "disconnect" if text == "drop connection" else "latency"
+                return dict(
+                    fault={"unsupported": "stall", "ambiguous": None}.get(action, f),
+                    reason="Test explanation",
+                )
+            return dict(policy="manual", cause="ok")
+
+        run.decide = decide
+        task = asyncio.create_task(run.run(object()))
+        tokens = set()
+        while not task.done():
+            if run.pending:
+                token = run.pending["token"]
+                assert token not in tokens
+                tokens.add(token)
+                assert all(c is None for c in calls)
+                run.pending = None
+                if action == "change" and len(tokens) == 1:
+                    run.answer.put_nowait({"revision": "drop connection"})
+                else:
+                    run.answer.put_nowait(action != "reject")
+            await asyncio.sleep(0.005)
+        await task
+        if action in ("ambiguous", "unsupported"):
+            assert not tokens and run.state["clarification"]
+            assert calls == [None]
+        elif action == "reject":
+            assert run.state["status"] == "Rejected" and calls == [None]
+        else:
+            assert run.state["status"] == "Completed"
+            assert calls == (
+                [None, None, "disconnect", None]
+                if action == "change"
+                else [None, "latency", None]
+            )
+
+    asyncio.run(asyncio.wait_for(check(), 5))
