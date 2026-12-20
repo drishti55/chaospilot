@@ -2,6 +2,8 @@ import Home from "./Home";
 import WebsiteCheck from "./WebsiteCheck";
 import { useState, useEffect, Children } from "react";
 import {
+  Network,
+  Server,
   Trash2,
   Orbit,
   LayoutDashboard,
@@ -437,12 +439,36 @@ export default function Workspace() {
   if (page === -1) return <Home />;
   return (
     <>
-      <aside>
-        <a className="brand" href="#/home">
-          <Orbit /> ChaosPilot
-        </a>
+      <div className="desk-mast">
+        <div className="desk-bar">
+          <a className="brand" href="#/home">
+            <Orbit /> ChaosPilot
+          </a>
+          <label className="desk-switch">
+            <Boxes />
+            <select
+              aria-label="Application"
+              value={id}
+              onChange={(e) => select(e.target.value)}
+            >
+              {apps.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name} · {a.id === "parcel" ? "Demo" : "Staging"}
+                </option>
+              ))}
+            </select>
+          </label>
+          <a
+            aria-label="Settings"
+            aria-current={page === 6 ? "page" : undefined}
+            href="#/settings"
+          >
+            <Settings />
+            <span>Settings</span>
+          </a>
+        </div>
         <nav aria-label="Workspace">
-          {pages.map((p, i) => {
+          {pages.slice(0, -1).map((p, i) => {
             const Icon = icons[i];
             return (
               <a
@@ -456,24 +482,8 @@ export default function Workspace() {
             );
           })}
         </nav>
-      </aside>
-      <main>
-        <div className="top">
-          <span className="crumb">
-            <a href="#/overview">Workspace</a> / {pages[page]}
-          </span>
-          <select
-            aria-label="Application"
-            value={id}
-            onChange={(e) => select(e.target.value)}
-          >
-            {apps.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.name} · {a.id === "parcel" ? "Demo" : "Staging"}
-              </option>
-            ))}
-          </select>
-        </div>
+      </div>
+      <main className="workspace">
         {error && <p role="alert">{error} · Reload to retry</p>}
         <Desk
           key={id}
@@ -783,7 +793,9 @@ function Desk({ app, page, tab, go, token, saveToken, children }: any) {
               ))
             )}
           </span>
-          <span className="run-status">{h.status}</span>
+          <span data-status={h.status} className="run-status">
+            {h.status}
+          </span>
           <ArrowRight />
         </button>
       ))}
@@ -846,7 +858,22 @@ function Desk({ app, page, tab, go, token, saveToken, children }: any) {
   );
   return (
     <div className="content">
-      <header>
+      <header className={page === 0 ? "desk-banner" : "desk-heading"}>
+        {page === 0 && (
+          <svg
+            className="contours"
+            aria-hidden="true"
+            viewBox="0 0 800 200"
+            preserveAspectRatio="none"
+          >
+            {Array.from({ length: 32 }, (_, i) => (
+              <path
+                key={i}
+                d={`M0 ${210 + i * 4} C200 ${195 - i * 8} 240 ${-135 + i * 12} 420 ${65 + i * 5} S650 ${160 - i * 10} 820 ${-80 + i * 8}`}
+              />
+            ))}
+          </svg>
+        )}
         <div>
           <small className="context">
             {page === 0 ? (managed ? "Demo" : "Staging") : app.name}
@@ -861,6 +888,13 @@ function Desk({ app, page, tab, go, token, saveToken, children }: any) {
             </strong>
           </small>
           <h1>{page === 0 ? app.name : pages[page]}</h1>
+          {page === 0 && (
+            <p>
+              {managed
+                ? "Explore resilience testing with a sample delivery app."
+                : "Track service dependencies, test results and recovery."}
+            </p>
+          )}
         </div>
         {page === 0 && !running && (online || !system) && planner}
         {running && (
@@ -908,14 +942,17 @@ function Desk({ app, page, tab, go, token, saveToken, children }: any) {
         <>
           <section className="overview">
             <div>
+              <Activity />
               <small>Latest baseline</small>
               <b>{score(last?.baseline)}</b>
             </div>
             <div>
+              <Network />
               <small>Services</small>
               <b>{t ? Object.keys(t.nodes).length : "Not measured"}</b>
             </div>
             <div>
+              <Server />
               <small>{managed ? "Environment" : "Last connected"}</small>
               <b>
                 {managed
@@ -1022,7 +1059,9 @@ function Desk({ app, page, tab, go, token, saveToken, children }: any) {
           ) : (
             <div className="plan-layout">
               <section className="goal-panel">
-                <h2>Test goal</h2>
+                <h2>
+                  <span className="plan-number">01</span>Test goal
+                </h2>
                 <div className="grid">
                   {Object.entries(goals).map(([k, v]) => (
                     <button
@@ -1067,7 +1106,9 @@ function Desk({ app, page, tab, go, token, saveToken, children }: any) {
                 )}
               </section>
               <section>
-                <h2>Choose your tests</h2>
+                <h2>
+                  <span className="plan-number">02</span>Choose your tests
+                </h2>
                 <div className="row">
                   {["guided", "describe", "custom"].map((k) => (
                     <button
@@ -1194,7 +1235,9 @@ function Desk({ app, page, tab, go, token, saveToken, children }: any) {
                 )}
               </section>
               <section>
-                <h2>Planning preferences</h2>
+                <h2>
+                  <span className="plan-number">03</span>Planning preferences
+                </h2>
                 <label>
                   <input
                     type="checkbox"
