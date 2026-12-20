@@ -890,3 +890,46 @@ def test_rate_limit_preserves_approval(mode):
             assert run.state["status"] == "Inconclusive"
 
     asyncio.run(asyncio.wait_for(check(), 5))
+
+
+def test_session_key_override(monkeypatch):
+    import api, engine, time
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setattr(api, "session_keys", {})
+    monkeypatch.setenv("MODEL_KEY", "workspace")
+    monkeypatch.setenv("MODEL_URL", "https://example.invalid")
+    monkeypatch.setattr(engine, "ChatOpenAI", lambda **kw: kw)
+    key = "gsk_" + "a" * 30
+
+    async def verify(value):
+        if value != key:
+            raise api.HTTPException(400, "Rejected")
+
+    monkeypatch.setattr(api, "verify_groq", verify)
+    path = "/api/settings/key"
+    user = TestClient(api.app, headers={"X-Pilot": "1"}, cookies={"pilot": "user"})
+    other = TestClient(api.app, headers={"X-Pilot": "1"}, cookies={"pilot": "other"})
+    assert TestClient(api.app).post(path, json={"key": key}).status_code == 403
+    assert not user.get(path).json()["personal"]
+    result = user.post(path, json={"key": key})
+    assert result.json()["personal"] and key not in result.text
+    assert result.headers["cache-control"] == "no-store"
+    assert not other.get(path).json()["personal"]
+    assert user.post(path, json={"key": key + "x"}).status_code == 400
+    run = Run("test", lambda _: None)
+    run.start = engine.now()
+    run.model = {"api_key": "workspace"}
+    run.key_source = lambda: api.session_key("user")
+    run.state["ai_limited"] = True
+    run.refresh_model()
+    assert run.model["api_key"] == key
+    assert run.model["base_url"] == "https://api.groq.com/openai/v1"
+    assert key not in str(run.events) + str(run.state) and not run.state.get(
+        "ai_limited"
+    )
+    assert not user.post(path, json={"remove": True}).json()["personal"]
+    run.refresh_model()
+    assert run.model["api_key"] == "workspace"
+    api.session_keys["user"] = (time.time() - 1, key)
+    assert not user.get(path).json()["personal"] and not api.session_keys

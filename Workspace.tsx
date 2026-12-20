@@ -51,6 +51,97 @@ async function api(path: string, body?: object) {
   }
   return r.json();
 }
+function KeySettings() {
+  const [status, update] = useState<any>(null);
+  const [busy, wait] = useState(false);
+  const [message, notify] = useState("");
+  useEffect(() => {
+    let live = true;
+    const check = () =>
+      api("settings/key")
+        .then((v) => {
+          if (live) update(v);
+        })
+        .catch(() => {
+          if (live) notify("Couldn’t load key settings.");
+        });
+    check();
+    const timer = setInterval(check, 30000);
+    return () => {
+      live = false;
+      clearInterval(timer);
+    };
+  }, []);
+  async function change(form?: HTMLFormElement) {
+    if (busy) return;
+    wait(true);
+    notify("");
+    const input = form?.querySelector("input");
+    try {
+      const next = await api(
+        "settings/key",
+        input ? { key: input.value.trim() } : { remove: true },
+      );
+      update(next);
+      notify(
+        input
+          ? "Key verified. The next AI step will use it. Finished runs won’t restart."
+          : "Personal key removed.",
+      );
+    } catch (e) {
+      notify(e.message);
+    } finally {
+      if (input) input.value = "";
+      wait(false);
+    }
+  }
+  return (
+    <div className="request-box">
+      <b>Groq API key</b>
+      <span>
+        {!status
+          ? "Checking…"
+          : status.personal
+            ? "Personal key active until " +
+              new Date(status.expires * 1000).toLocaleTimeString()
+            : status.configured
+              ? "Using the workspace key"
+              : "No key configured"}
+      </span>
+      <small>
+        Use your own Groq account for this browser session. ChaosPilot keeps the
+        key in server memory for up to an hour or until restart. Groq usage
+        limits and charges apply.
+      </small>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          change(e.currentTarget);
+        }}
+      >
+        <input
+          type="password"
+          aria-label="Groq API key"
+          maxLength={204}
+          placeholder="gsk_…"
+          required
+          autoComplete="off"
+          disabled={busy}
+        />
+        <button className="primary" disabled={busy}>
+          {busy ? "Saving…" : "Verify and use key"}
+        </button>
+        {status?.personal && (
+          <button type="button" disabled={busy} onClick={() => change()}>
+            Remove my key
+          </button>
+        )}
+      </form>
+      <span role="status">{message}</span>
+    </div>
+  );
+}
+
 const pages = [
   "Overview",
   "Applications",
@@ -1182,6 +1273,7 @@ function Desk({ app, page, tab, go, token, saveToken, children }: any) {
       {page === 6 && (
         <section>
           <h2>Workspace settings</h2>
+          <KeySettings />
           <label>
             <input
               type="checkbox"
@@ -1281,6 +1373,10 @@ function Desk({ app, page, tab, go, token, saveToken, children }: any) {
                 {(s.ai_limited || s.error?.includes("RateLimit")) && (
                   <div className="request-box" role="status">
                     <b>AI reached its usage limit</b>
+                    <details>
+                      <summary>Change API key</summary>
+                      <KeySettings />
+                    </details>
                     {running && q.length ? (
                       <span>
                         We’ll use the selected tests without AI advice. Each

@@ -651,6 +651,29 @@ class Run:
         self.lab.reset()
         labs.pop(self.lab.key, None)
 
+    def refresh_model(self):
+        personal = self.key_source() if hasattr(self, "key_source") else None
+        if self.model is not None and personal == getattr(self, "_personal", None):
+            return
+        if not personal and not (os.getenv("MODEL_KEY") or os.getenv("GROQ_API_KEY")):
+            self._personal = self.model = None
+            self.state["ai_limited"] = True
+            return
+        self.model = ChatOpenAI(
+            model=os.getenv("MODEL", "openai/gpt-oss-120b"),
+            api_key=personal or os.getenv("MODEL_KEY") or os.environ["GROQ_API_KEY"],
+            base_url="https://api.groq.com/openai/v1"
+            if personal
+            else os.getenv("MODEL_URL", "https://api.groq.com/openai/v1"),
+            temperature=0,
+            max_tokens=1500,
+            max_retries=0,
+            timeout=30,
+        )
+        self._personal = personal
+        if self.state.pop("ai_limited", False):
+            self.event("AI key changed")
+
     async def run(self, model=None):
         self.start = now()
         try:
@@ -659,15 +682,9 @@ class Run:
                 create_connected_server_and_client_session(self.tools()) as client,
             ):
                 self.client = client
-                self.model = None if self.state.get("mode") == "quick" else model or ChatOpenAI(
-                    model=os.getenv("MODEL", "openai/gpt-oss-120b"),
-                    api_key=os.getenv("MODEL_KEY") or os.environ["GROQ_API_KEY"],
-                    base_url=os.getenv("MODEL_URL", "https://api.groq.com/openai/v1"),
-                    temperature=0,
-                    max_tokens=1500,
-                    max_retries=0,
-                    timeout=30,
-                )
+                self.model = model
+                if self.state.get("mode") != "quick" and model is None:
+                    self.refresh_model()
                 app = self.graph()
                 inp = self.state.copy()
                 while True:
@@ -702,5 +719,6 @@ class Run:
             traceback.print_tb(exc.__traceback__)
         finally:
             self.pending = self.grant = None
+            self._personal = self.model = None
             self.cleanup()
             self.event("Execution closed", status=self.state["status"])

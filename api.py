@@ -1,4 +1,5 @@
-import asyncio, os, json, secrets, time
+import asyncio, os, json, secrets, time, re
+import httpx
 from contextlib import asynccontextmanager
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Request, Response
@@ -142,6 +143,83 @@ async def health() -> dict:
     return {"ok": True}
 
 
+# Temporary overrides belong to the browser session, never the run snapshot.
+session_keys = {}
+groq_url = "https://api.groq.com/openai/v1"
+
+
+def session_key(owner):
+    entry = session_keys.get(owner)
+    if entry and entry[0] > time.time():
+        return entry[1]
+    session_keys.pop(owner, None)
+    return None
+
+
+def key_status(owner):
+    personal = bool(session_key(owner))
+    return dict(
+        personal=personal,
+        expires=session_keys[owner][0] if personal else None,
+        configured=personal
+        or bool(os.getenv("MODEL_KEY") or os.getenv("GROQ_API_KEY")),
+    )
+
+
+@app.get("/api/settings/key")
+async def key_info(req: Request, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    return key_status(req.state.owner)
+
+
+async def verify_groq(key):
+    try:
+        async with httpx.AsyncClient(
+            timeout=8, follow_redirects=False, trust_env=False
+        ) as client:
+            result = await client.get(
+                groq_url + "/models", headers={"Authorization": "Bearer " + key}
+            )
+    except httpx.HTTPError:
+        raise HTTPException(503, "Groq could not be reached. Try again.") from None
+    if result.status_code in (401, 403):
+        raise HTTPException(400, "Groq rejected this key. Check it and try again.")
+    if result.status_code != 200:
+        raise HTTPException(503, "Groq could not verify this key right now.")
+    if not any(
+        m.get("id") == os.getenv("MODEL", "openai/gpt-oss-120b")
+        for m in result.json().get("data", [])
+    ):
+        raise HTTPException(400, "This key does not list the configured model.")
+
+
+@app.post("/api/settings/key")
+async def change_key(req: Request, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    owner = req.state.owner
+    if not req.cookies.get("pilot"):
+        raise HTTPException(403, "Open the dashboard first.")
+    size = req.headers.get("content-length", "")
+    if not size.isdecimal() or not 0 < int(size) <= 512:
+        raise HTTPException(413)
+    try:
+        body = await req.json()
+    except ValueError:
+        raise HTTPException(400, "Invalid request.") from None
+    if body == {"remove": True}:
+        session_keys.pop(owner, None)
+    else:
+        key = body.get("key") if isinstance(body, dict) else None
+        if not isinstance(key, str) or not re.fullmatch(
+            r"gsk_[A-Za-z0-9_-]{16,200}", key
+        ):
+            raise HTTPException(400, "Enter a Groq API key starting with gsk_.")
+        await verify_groq(key)
+        session_keys[owner] = (time.time() + 3600, key)
+        asyncio.get_running_loop().call_later(3600, session_key, owner)
+    return key_status(owner)
+
+
 @app.get("/api/system")
 async def system() -> dict:
     return dict(
@@ -220,12 +298,8 @@ async def start(
     item: int | None = None,
     objective: Literal["availability", "latency", "correctness"] = "availability",
 ) -> dict:
-    if plan.mode != "quick" and not (
-        os.getenv("MODEL_KEY") or os.getenv("GROQ_API_KEY")
-    ):
-        raise HTTPException(
-            503, "Set MODEL_KEY in .env and restart to enable cloud investigations."
-        )
+    if plan.mode != "quick" and not key_status(req.state.owner)["configured"]:
+        raise HTTPException(503, "Add a Groq API key in Settings first.")
     owner = req.state.owner
     if not req.cookies.get("pilot"):
         raise HTTPException(403, "Load the dashboard first")
@@ -334,6 +408,7 @@ async def start(
     else:
         r = Run(id, save)
     r.owner = owner
+    r.key_source = lambda: session_key(owner)
     with db.begin() as c:
         c.execute(
             runs.insert().values(

@@ -259,6 +259,8 @@ class Investigation(Run):
         return m
 
     async def reason(self, role, task, schema):
+        if hasattr(self, "key_source"):
+            self.refresh_model()
         data = {
             k: self.state[k]
             for k in (
