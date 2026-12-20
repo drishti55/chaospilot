@@ -1,7 +1,7 @@
 """Shared graph for the managed HTTP adapter and outbound Compose workers."""
 
 import json
-from openai import RateLimitError
+from openai import APIError, RateLimitError
 import time
 import re
 from typing import Literal
@@ -99,8 +99,8 @@ class Alternative(ModelText):
 
 class Finding(ModelText):
     next_test: StagingFault | None = None
-    next_reason: str = Field(default="", max_length=350)
-    configuration_advice: str = Field(default="", max_length=350)
+    next_reason: str | None = Field(default=None, max_length=350)
+    configuration_advice: str | None = Field(default=None, max_length=350)
     alternatives: list[Alternative] = Field(default_factory=list, max_length=3)
     cause: str = Field(max_length=650)
     evidence: str = Field(max_length=500)
@@ -316,6 +316,24 @@ class Investigation(Run):
         except RateLimitError:
             self.state["ai_limited"] = True
             self.event("AI rate limit reached", role=role)
+        except APIError as exc:
+            self.event(
+                "AI request unavailable",
+                role=role,
+                status_code=getattr(exc, "status_code", None),
+            )
+            if schema is Finding:
+                return None
+            if schema is Coverage:
+                return None
+            if schema is Selection and data.get("remaining"):
+                return {"candidates": []}
+            if schema is TestIntent:
+                return dict(
+                    tests=[],
+                    unsupported="AI couldn’t read your request. Choose tests manually or try again.",
+                )
+            raise
         except ValidationError as exc:
             # Only tolerate malformed advisory output, never a failed measurement or grant.
             if exc.title != schema.__name__:
@@ -546,7 +564,7 @@ class Investigation(Run):
             self.state["outcome"] = compare(s, self.prior)
             d = await self.reason(
                 "Failure investigator",
-                "Cite actual values and distinguish injected effects from intrinsic defects. Compare each route only against its own baseline. Relay counters are aggregate. If another test would resolve uncertainty choose next_test only from untested with next_reason, otherwise null. For external services, suggest a missing check or dependency needing operator setup in configuration_advice only when justified. Do not assume hidden services. Probe budgets do not imply client timeouts. Do not claim deployment. Only if evidence justifies a repair, compare up to two distinct alternatives with estimated effort, best first; justify preference in recommendation. Otherwise return empty alternatives. Never relax criteria. Never infer user counts or unmeasured impact. "
+                "Cite actual values and distinguish injected effects from intrinsic defects. Compare each route only against its own baseline. Relay counters are aggregate. If another test would resolve uncertainty choose next_test only from untested with next_reason, otherwise omit both fields. Omit unused optional fields and never send empty strings. For external services, suggest a missing check or dependency needing operator setup in configuration_advice only when justified. Do not assume hidden services. Probe budgets do not imply client timeouts. Do not claim deployment. Only if evidence justifies a repair, compare up to two distinct alternatives with estimated effort, best first; justify preference in recommendation. Otherwise return empty alternatives. Never relax criteria. Never infer user counts or unmeasured impact. "
                 + (
                     "When a failed warm tracking lookup can reuse recent carrier estimates, recommend cache_eta and explain staleness. Otherwise choose manual."
                     if self.managed

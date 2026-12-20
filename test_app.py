@@ -274,6 +274,7 @@ def test_untrusted_history(monkeypatch, tmp_path):
         "both",
         "adaptive",
         "invalid_analysis",
+        "provider_400",
         "invalid_recovery",
     ],
 )
@@ -314,11 +315,11 @@ def test_customer_queue(mode):
             return [dict(fault="latency", cause="prior")]
 
         faults = ["latency", "disconnect"]
-        if mode in ("adaptive", "invalid_analysis"):
+        if mode in ("adaptive", "invalid_analysis", "provider_400"):
             faults.append("intermittent")
         expected = (
             ["latency", "intermittent", "disconnect"]
-            if mode in ("adaptive", "invalid_analysis")
+            if mode in ("adaptive", "invalid_analysis", "provider_400")
             else faults
         )
         run = Investigation(
@@ -335,7 +336,9 @@ def test_customer_queue(mode):
             "availability",
             history if mode == "both" else None,
             faults,
-            "guided" if mode in ("adaptive", "invalid_analysis") else "custom",
+            "guided"
+            if mode in ("adaptive", "invalid_analysis", "provider_400")
+            else "custom",
         )
 
         async def decide(role, messages, schema):
@@ -370,6 +373,14 @@ def test_customer_queue(mode):
                         for f in faults
                     ]
                 )
+            if mode == "provider_400" and not run.state["results"]:
+                import httpx
+                from openai import BadRequestError
+
+                response = httpx.Response(
+                    400, request=httpx.Request("POST", "https://example.invalid")
+                )
+                raise BadRequestError("Rejected analysis", response=response, body=None)
             if mode.startswith("invalid_") and not run.state["results"]:
                 schema.model_validate({"policy": "unsupported"})
             return dict(
@@ -405,11 +416,11 @@ def test_customer_queue(mode):
         assert all(
             "next_test" not in (x["finding"] or {}) for x in run.state["results"]
         )
-        if mode.startswith("invalid_"):
+        if mode.startswith("invalid_") or mode == "provider_400":
             first = run.state["results"][0]
             assert first["analysis_unavailable"] and not first["finding"]
             assert first["experiment"]["rows"][0]["ms"] == 400
-            if mode == "invalid_analysis":
+            if mode in ("invalid_analysis", "provider_400"):
                 assert len(tokens) == 3
                 assert run.state["results"][1]["finding"]["cause"] == "delay"
         assert adapter.closed and not run.grant
@@ -425,6 +436,7 @@ def test_customer_queue(mode):
             "both": faults,
             "adaptive": expected,
             "invalid_analysis": expected,
+            "provider_400": expected,
             "invalid_recovery": ["latency"],
         }.get(mode, ["disconnect"])
 

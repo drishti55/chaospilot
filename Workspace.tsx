@@ -1369,6 +1369,12 @@ function Desk({ app, page, tab, go, token, saveToken, children }: any) {
                     )}
                   </div>
                 )}
+                {s.analysis_unavailable && !s.ai_limited && (
+                  <p role="status">
+                    The test ran. AI couldn’t finish the explanation, so we
+                    saved the measurements for review.
+                  </p>
+                )}
                 {s.cleanup_notice && <p role="alert">{s.cleanup_notice}</p>}
                 {(s.ai_limited || s.error?.includes("RateLimit")) && (
                   <div className="request-box" role="status">
@@ -1411,11 +1417,13 @@ function Desk({ app, page, tab, go, token, saveToken, children }: any) {
                 )}
                 {s.error && !s.error.includes("RateLimit") && (
                   <p role="alert">
-                    {s.error === "ValidationError" &&
+                    {(s.error === "ValidationError" ||
+                      s.error.includes("InvalidRequest") ||
+                      s.error === "BadRequestError") &&
                     s.experiment &&
                     s.recovery &&
                     !s.finding
-                      ? "The checks ran, but analysis stopped. Review the measurements below and start a new run for the remaining tests."
+                      ? "The test and recovery check ran. AI couldn’t finish the explanation. See Findings and fixes for the recorded results."
                       : s.error +
                         " · Review technical details before retrying."}
                   </p>
