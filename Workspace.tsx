@@ -91,7 +91,7 @@ function CopyLine({ value, secret = false }: any) {
     </div>
   );
 }
-function Setup({ id, token, online }: any) {
+function Setup({ id, token, online, rotate, busy }: any) {
   const hosted =
     location.origin === "https://chaospilot-production-b97cffab.up.railway.app";
   const url = location.origin + "/api/apps/" + id;
@@ -120,18 +120,24 @@ function Setup({ id, token, online }: any) {
       </div>
       {step === 0 && (
         <>
-          <p>
-            Store this token in a password manager before leaving or refreshing.
-            You’ll need it to reconnect.
-          </p>
           {token ? (
-            <CopyLine value={token} secret />
+            <>
+              <p>
+                Save this token in your password manager before refreshing.
+                You’ll need it to reconnect.
+              </p>
+              <CopyLine value={token} secret />
+            </>
           ) : (
             <p>
-              Use your saved token. If lost, register a new application and use
-              its new ID.
+              Use your saved connector token. Lost it? Generate a new one and
+              keep your ID and reports.
             </p>
           )}
+          <button disabled={busy} onClick={rotate}>
+            Regenerate token
+          </button>
+          <br />
           <small>Application ID</small>
           <CopyLine value={id} />
           {(hosted || location.origin === "http://127.0.0.1:8090") && (
@@ -343,7 +349,16 @@ export default function Workspace() {
           </select>
         </div>
         {error && <p role="alert">{error} · Reload to retry</p>}
-        <Desk key={id} app={app} page={page} go={go} token={keys[id]}>
+        <Desk
+          key={id}
+          app={app}
+          page={page}
+          go={go}
+          token={keys[id]}
+          saveToken={(value: string) =>
+            save((old) => ({ ...old, [id]: value }))
+          }
+        >
           <section>
             <h2>Choose an application</h2>
             {apps.map((a) => (
@@ -444,7 +459,7 @@ function Elapsed({ run }: any) {
     </small>
   );
 }
-function Desk({ app, page, go, token, children }: any) {
+function Desk({ app, page, go, token, saveToken, children }: any) {
   const { id } = app,
     managed = id === "parcel",
     path = "runs?application=" + id;
@@ -483,6 +498,21 @@ function Desk({ app, page, go, token, children }: any) {
     } finally {
       wait(false);
     }
+  }
+  function rotate() {
+    if (
+      !window.confirm(
+        "Regenerate the connector token for " +
+          app.name +
+          "? The old token will stop working immediately and the connector will disconnect. Your ID and reports will stay.",
+      )
+    )
+      return;
+    act(async () => {
+      const result = await api("apps/" + id + "/regenerate-token", {});
+      saveToken(result.token);
+      setSystem({ online: false });
+    });
   }
   async function refresh() {
     const l = await api(path);
@@ -786,7 +816,15 @@ function Desk({ app, page, go, token, children }: any) {
       )}
       {page === 1 && (
         <>
-          {!managed && <Setup id={id} token={token} online={online} />}
+          {!managed && (
+            <Setup
+              id={id}
+              token={token}
+              online={online}
+              rotate={rotate}
+              busy={busy || running}
+            />
+          )}
           {children}
         </>
       )}
@@ -1146,7 +1184,10 @@ function Desk({ app, page, go, token, children }: any) {
               {s.cleanup_notice && <p role="alert">{s.cleanup_notice}</p>}
               {s.error && (
                 <p role="alert">
-                  {s.error === "ValidationError" && s.experiment && s.recovery && !s.finding
+                  {s.error === "ValidationError" &&
+                  s.experiment &&
+                  s.recovery &&
+                  !s.finding
                     ? "The checks ran, but analysis stopped. Review the measurements below and start a new run for the remaining tests."
                     : s.error + " · Review technical details before retrying."}
                 </p>

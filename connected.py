@@ -6,7 +6,7 @@ import bridge, parcel
 import secrets
 from datetime import UTC, datetime
 
-from fastapi import HTTPException, Request
+from fastapi import HTTPException, Request, Response
 from pydantic import BaseModel, Field, ValidationError
 from typing import Literal
 from sqlalchemy import JSON, Column, String, Table, select, func
@@ -84,6 +84,24 @@ def install(app, meta, db, runs, active):
                     )
                 ).mappings()
             ]
+
+    @app.post("/api/apps/{uid}/regenerate-token")
+    async def regenerate_token(req: Request, uid: str, response: Response):
+        match = (apps.c.id == uid) & (apps.c.owner == req.state.owner)
+        with db.begin() as c:
+            if not c.scalar(select(apps.c.id).where(match).with_for_update()):
+                raise HTTPException(404, "Application unavailable.")
+            if any(r.state.get("application") == uid for r in active.values()):
+                raise HTTPException(409, "Finish or stop the investigation first.")
+            key = secrets.token_urlsafe(32)
+            c.execute(
+                apps.update()
+                .where(match)
+                .values(digest=hashlib.sha256(key.encode()).hexdigest())
+            )
+        bridge.connections.pop(uid, None)
+        response.headers["Cache-Control"] = "no-store"
+        return dict(id=uid, token=key)
 
     @app.post("/api/apps/{uid}/remove")
     async def remove(req: Request, uid: str, confirm: int | None = None):

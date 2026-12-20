@@ -730,3 +730,63 @@ def test_described_plan(action):
             )
 
     asyncio.run(asyncio.wait_for(check(), 5))
+
+
+def test_rotate_connector_token(tmp_path, monkeypatch):
+    import api, connected, bridge
+    from fastapi.testclient import TestClient
+
+    db = api.create_engine("sqlite:///" + str(tmp_path / "rotate.db"))
+    meta = api.MetaData()
+    runs = api.runs.to_metadata(meta)
+    app = api.FastAPI()
+    app.middleware("http")(api.session)
+    active = {}
+    connected.install(app, meta, db, runs, active)
+    meta.create_all(db)
+    client = TestClient(app, headers={"X-Pilot": "1"}, cookies={"pilot": "owner"})
+    registration = client.post("/api/apps", json={"name": "Gitea"}).json()
+    uid = registration["id"]
+    base = "/api/apps/" + uid
+    path = base + "/regenerate-token"
+    with db.begin() as c:
+        c.execute(
+            runs.insert().values(
+                id="r", owner="owner", report={"state": {"application": uid}}
+            )
+        )
+        c.execute(meta.tables["observations"].insert().values(id="o", application=uid))
+    monkeypatch.setattr(bridge, "connections", {uid: object()})
+    assert (
+        TestClient(app, headers={"X-Pilot": "1"}, cookies={"pilot": "other"})
+        .post(path)
+        .status_code
+        == 404
+    )
+    assert TestClient(app, cookies={"pilot": "owner"}).post(path).status_code == 403
+    active["r"] = SimpleNamespace(state={"application": uid})
+    assert client.post(path).status_code == 409
+    assert uid in bridge.connections
+    active.clear()
+    response = client.post(path)
+    assert response.headers["cache-control"] == "no-store"
+    assert response.json()["id"] == uid and uid not in bridge.connections
+    assert client.post(base + "/remove").json() == {"count": 2}
+
+    def register(token):
+        return client.post(
+            base + "/bridge/register",
+            headers={"Authorization": "Bearer " + token},
+            json=dict(
+                scope="a" * 64,
+                services=["web", "relay"],
+                edges=[],
+                relay="relay",
+                target="web",
+                faults=["latency"],
+                budgets=[250],
+            ),
+        )
+
+    assert register(registration["token"]).status_code == 403
+    assert register(response.json()["token"]).status_code == 200
