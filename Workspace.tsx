@@ -181,11 +181,11 @@ const icons = [
   History,
   Settings,
 ];
-function CopyLine({ value, secret = false }: any) {
+function CopyLine({ value, secret = false, label = "" }: any) {
   const [state, set] = useState("");
   return (
-    <div className="line">
-      {!secret && <code>{value}</code>}
+    <div className={label ? "copy-action" : "line"}>
+      {!label && !secret && <code>{value}</code>}
       <button
         onClick={async () => {
           try {
@@ -198,167 +198,184 @@ function CopyLine({ value, secret = false }: any) {
         }}
       >
         <Copy />
-        {state || (secret ? "Copy connector token" : "Copy")}
+        {state || label || (secret ? "Copy connector token" : "Copy")}
       </button>
     </div>
   );
 }
-function Setup({ id, token, online, rotate, busy }: any) {
+function Setup({ name, id, token, online, rotate, busy }: any) {
   const hosted =
     location.origin === "https://chaospilot-production-b97cffab.up.railway.app";
   const url = location.origin + "/api/apps/" + id;
-  const [step, next] = useState(0);
-  const steps = ["Save access", "Install", "Review", "Connect"];
+  const [step, next] = useState(1);
+  const steps = ["Install", "Review", "Connect"];
+  const demo =
+    (hosted || location.origin === "http://127.0.0.1:8090") &&
+    /^gitea database$/i.test(name.trim()) &&
+    /^[a-f0-9]{24}$/.test(id);
+  const command =
+    "bash gitea-demo/profile.sh database " + id + (hosted ? " railway" : "");
   return (
-    <section>
-      <h2>Connect your staging environment</h2>
-      <p>
-        Use a separate test copy. A real outage on a production route could
-        interrupt customers. Ask your engineer to run the connector on the
-        Docker host. It polls outwards for approved tests and returns
-        measurements. The dashboard cannot send shell commands or read source
-        files.
-      </p>
+    <section className="connector-card">
+      <h2>{online ? "Connector active" : "Staging connector"}</h2>
+      {token && (
+        <p>Save your token before refreshing. You’ll need it to reconnect.</p>
+      )}
+      {online ? (
+        <p>Keep the connector running while you test.</p>
+      ) : demo ? (
+        <p>
+          Using the Gitea database demo? Run the command in your project
+          terminal with Docker running. Paste your token when prompted and leave
+          the terminal open.
+        </p>
+      ) : (
+        <p>
+          Restart the connector on your staging host with your saved token. For
+          a first install, open Advanced setup.
+        </p>
+      )}
       <div className="row">
-        {steps.map((x, i) => (
-          <button
-            key={x}
-            className={i === step ? "chosen" : ""}
-            onClick={() => next(i)}
-          >
-            {i + 1}　{x}
-          </button>
-        ))}
-      </div>
-      {step === 0 && (
-        <>
-          {token ? (
-            <>
-              <p>
-                Save this token in your password manager before refreshing.
-                You’ll need it to reconnect.
-              </p>
-              <CopyLine value={token} secret />
-            </>
-          ) : (
-            <p>
-              Use your saved connector token. Lost it? Generate a new one and
-              keep your ID and reports.
-            </p>
-          )}
-          <button disabled={busy} onClick={rotate}>
-            Regenerate token
-          </button>
-          <br />
-          <small>Application ID</small>
-          <CopyLine value={id} />
-          {(hosted || location.origin === "http://127.0.0.1:8090") && (
-            <details>
-              <summary>Using the bundled Gitea demo?</summary>
-              <p>
-                With Docker Desktop running, use the project directory. This
-                checks the app version. Paste your saved token when prompted and
-                confirm gitea-demo. Leave the terminal open.
-              </p>
-              <CopyLine
-                value={
-                  "bash gitea-demo/demo.sh " + id + (hosted ? "" : " local")
-                }
-              />
-              <h3>Repository search and version checks</h3>
-              <p>
-                Use a separate registration for each isolated profile. Both
-                share public paths and known service types. Review and confirm
-                the project name in Terminal.
-              </p>
-              <b>Gitea and PostgreSQL · gitea-database</b>
-              <CopyLine
-                value={
-                  "bash gitea-demo/profile.sh database " +
-                  id +
-                  (hosted ? " railway" : "")
-                }
-              />
-              <b>Incoming traffic · gitea-traffic</b>
-              <CopyLine
-                value={
-                  "bash gitea-demo/profile.sh traffic " +
-                  id +
-                  (hosted ? " railway" : "")
-                }
-              />
-            </details>
-          )}
-        </>
-      )}
-      {step === 1 && (
-        <>
-          <p>
-            Use Bash, Python 3.11+ and Docker Compose in a fresh folder. Inspect
-            the download first.
-          </p>
-          <a href="/api/connector.zip">Download connector ↓</a>
-          {[
-            "unzip chaospilot.zip -d chaospilot",
-            "cd chaospilot",
-            "python3 -m venv .venv",
-            "source .venv/bin/activate",
-            "python -m pip install -r requirements.txt",
-          ].map((v) => (
-            <CopyLine key={v} value={v} />
-          ))}
-        </>
-      )}
-      {step === 2 && (
-        <>
-          <p>
-            Replace the path with your test deployment’s Compose file. Choose a
-            safe read-only route and review staging.json and pilot.override.yaml
-            before running the printed Docker Compose command. Keep this
-            terminal open.
-          </p>
-          <CopyLine
-            value={
-              "export RELAY_TOKEN=\"$(python -c 'import secrets; print(secrets.token_urlsafe(40))')\""
-            }
-          />
-          <CopyLine value="python -m connector.setup /absolute/path/to/compose.yaml" />
-        </>
-      )}
-      {step === 3 && (
-        <>
-          <p>
-            Paste the saved token at the hidden prompt. Confirm the local
-            project name after reviewing scope. Service names, timing limits and
-            measurements go to the dashboard and hosted model. Add --share-paths
-            only for reviewed public paths. Logs and response bodies stay local.
-          </p>
-          <CopyLine
-            value={
-              'read -rsp "Connector token: " PILOT_TOKEN; echo; export PILOT_TOKEN'
-            }
-          />
-          <CopyLine
-            value={
-              "python -m connector /absolute/path/to/compose.yaml staging.json --overlay pilot.override.yaml --connect " +
-              url
-            }
-          />
-          <p>
-            Keep this terminal running. Reconnect after an hour or a deployment
-            change. If offline, check the token and application ID, then restart
-            the worker.
-          </p>
-        </>
-      )}
-      <header>
-        <b>{online ? "Connected" : "Waiting for connector"}</b>
-        {step < 3 && (
-          <button className="primary" onClick={() => next(step + 1)}>
-            Next <ArrowRight />
+        {online && (
+          <button className="primary" onClick={() => go(2)}>
+            Open test planner <ArrowRight />
           </button>
         )}
-      </header>
+        {!online && demo && (
+          <CopyLine value={command} label="Copy Gitea reconnect command" />
+        )}
+        {token && <CopyLine value={token} secret />}
+        {!online && !demo && (
+          <CopyLine value={url} label="Copy connection URL" />
+        )}
+        <button disabled={busy} onClick={rotate}>
+          Regenerate token
+        </button>
+      </div>
+      <details>
+        <summary>Advanced setup</summary>
+        <p>
+          Use a separate staging environment. Running tests on production can
+          interrupt customers. The connector polls for approved tests and
+          returns measurements.
+        </p>
+        <small>Application ID</small>
+        <CopyLine value={id} />
+        {(hosted || location.origin === "http://127.0.0.1:8090") && (
+          <details>
+            <summary>Using the bundled Gitea demo?</summary>
+            <p>
+              With Docker Desktop running, use the project directory. This
+              checks the app version. Paste your saved token when prompted and
+              confirm gitea-demo. Leave the terminal open.
+            </p>
+            <CopyLine
+              value={"bash gitea-demo/demo.sh " + id + (hosted ? "" : " local")}
+            />
+            <h3>Repository search and version checks</h3>
+            <p>
+              Use a separate registration for each isolated profile. Both share
+              public paths and known service types. Review and confirm the
+              project name in Terminal.
+            </p>
+            <b>Gitea and PostgreSQL · gitea-database</b>
+            <CopyLine
+              value={
+                "bash gitea-demo/profile.sh database " +
+                id +
+                (hosted ? " railway" : "")
+              }
+            />
+            <b>Incoming traffic · gitea-traffic</b>
+            <CopyLine
+              value={
+                "bash gitea-demo/profile.sh traffic " +
+                id +
+                (hosted ? " railway" : "")
+              }
+            />
+          </details>
+        )}
+        <div className="row">
+          {steps.map((x, i) => (
+            <button
+              key={x}
+              className={i + 1 === step ? "chosen" : ""}
+              onClick={() => next(i + 1)}
+            >
+              {x}
+            </button>
+          ))}
+        </div>
+        {step === 1 && (
+          <>
+            <p>
+              Use Bash, Python 3.11+ and Docker Compose in a fresh folder.
+              Inspect the download first.
+            </p>
+            <a href="/api/connector.zip">Download connector ↓</a>
+            {[
+              "unzip chaospilot.zip -d chaospilot",
+              "cd chaospilot",
+              "python3 -m venv .venv",
+              "source .venv/bin/activate",
+              "python -m pip install -r requirements.txt",
+            ].map((v) => (
+              <CopyLine key={v} value={v} />
+            ))}
+          </>
+        )}
+        {step === 2 && (
+          <>
+            <p>
+              Replace the path with your test deployment’s Compose file. Choose
+              a safe read-only route and review staging.json and
+              pilot.override.yaml before running the printed Docker Compose
+              command. Keep this terminal open.
+            </p>
+            <CopyLine
+              value={
+                "export RELAY_TOKEN=\"$(python -c 'import secrets; print(secrets.token_urlsafe(40))')\""
+              }
+            />
+            <CopyLine value="python -m connector.setup /absolute/path/to/compose.yaml" />
+          </>
+        )}
+        {step === 3 && (
+          <>
+            <p>
+              Paste the saved token at the hidden prompt. Confirm the local
+              project name after reviewing scope. Service names, timing limits
+              and measurements go to the dashboard and hosted model. Add
+              --share-paths only for reviewed public paths. Logs and response
+              bodies stay local.
+            </p>
+            <CopyLine
+              value={
+                'read -rsp "Connector token: " PILOT_TOKEN; echo; export PILOT_TOKEN'
+              }
+            />
+            <CopyLine
+              value={
+                "python -m connector /absolute/path/to/compose.yaml staging.json --overlay pilot.override.yaml --connect " +
+                url
+              }
+            />
+            <p>
+              Keep this terminal running. Reconnect after an hour or a
+              deployment change. If offline, check the token and application ID,
+              then restart the worker.
+            </p>
+          </>
+        )}
+        <header>
+          {step < 3 && (
+            <button className="primary" onClick={() => next(step + 1)}>
+              Next <ArrowRight />
+            </button>
+          )}
+        </header>
+      </details>
     </section>
   );
 }
@@ -1006,6 +1023,7 @@ function Desk({ app, page, tab, go, token, saveToken, children }: any) {
           </div>
           {view === "connector" && (
             <Setup
+              name={app.name}
               id={id}
               token={token}
               online={online}

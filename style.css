@@ -1562,3 +1562,18 @@ td {
     font-size: 18px;
   }
 }
+.connector-card > details {
+  margin-top: 20px;
+  padding-bottom: 0;
+}
+.connector-card > details > summary {
+  color: var(--accent);
+}
+.connector-card .copy-action:first-child button {
+  background: var(--accent);
+  color: white;
+  border-color: transparent;
+}
+.connector-card .copy-action:first-child button:hover {
+  background: #103b2a;
+}
