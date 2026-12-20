@@ -520,3 +520,17 @@ td {
 .app-entry .danger:hover:not(:disabled) {
   background: #fff1f1;
 }
+.takeaway {
+  color: var(--ink);
+  font-size: 16px;
+  font-weight: 500;
+}
+.approval h2 {
+  margin-top: 5px;
+}
+.approval details {
+  margin-bottom: 5px;
+}
+.grid + details {
+  margin-top: 16px;
+}

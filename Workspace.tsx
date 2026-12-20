@@ -20,6 +20,9 @@ import {
   goals,
   MapView,
   Scope,
+  TestDetails,
+  outcome,
+  summary,
   Routes,
   Result,
   Technical,
@@ -88,6 +91,8 @@ function CopyLine({ value, secret = false }: any) {
   );
 }
 function Setup({ id, token, online }: any) {
+  const hosted =
+    location.origin === "https://chaospilot-production-b97cffab.up.railway.app";
   const url = location.origin + "/api/apps/" + id;
   const [step, next] = useState(0);
   const steps = ["Save access", "Install", "Review", "Connect"];
@@ -128,16 +133,41 @@ function Setup({ id, token, online }: any) {
           )}
           <small>Application ID</small>
           <CopyLine value={id} />
-          {location.origin === "http://127.0.0.1:8090" && (
+          {(hosted || location.origin === "http://127.0.0.1:8090") && (
             <details>
               <summary>Using the bundled Gitea demo?</summary>
               <p>
                 With Docker Desktop running, use the project directory. This
-                shares the public version path with the local dashboard and
-                model. Paste your saved token when prompted and confirm
-                gitea-demo. Leave the terminal open.
+                checks the app version. Paste your saved token when prompted and
+                confirm gitea-demo. Leave the terminal open.
               </p>
-              <CopyLine value={"bash gitea-demo/demo.sh " + id + " local"} />
+              <CopyLine
+                value={
+                  "bash gitea-demo/demo.sh " + id + (hosted ? "" : " local")
+                }
+              />
+              <h3>Repository search and version checks</h3>
+              <p>
+                Use a separate registration for each isolated profile. Both
+                share public paths and known service types. Review and confirm
+                the project name in Terminal.
+              </p>
+              <b>Gitea and PostgreSQL · gitea-database</b>
+              <CopyLine
+                value={
+                  "bash gitea-demo/profile.sh database " +
+                  id +
+                  (hosted ? " railway" : "")
+                }
+              />
+              <b>Incoming traffic · gitea-traffic</b>
+              <CopyLine
+                value={
+                  "bash gitea-demo/profile.sh traffic " +
+                  id +
+                  (hosted ? " railway" : "")
+                }
+              />
             </details>
           )}
         </>
@@ -560,7 +590,7 @@ function Desk({ app, page, go, token, children }: any) {
           <span>
             {h.summary?.queue?.map((x) => (
               <small key={x.fault}>
-                {name(x.fault)} · {x.status} {x.outcome}{" "}
+                {name(x.fault)} · {x.status} {outcome(x.outcome)}{" "}
                 {x.recovery != null &&
                   (x.recovery ? " · Recovered" : " · Recovery failed")}{" "}
                 {x.verdict ||
@@ -600,6 +630,20 @@ function Desk({ app, page, go, token, children }: any) {
     <Result
       key={i}
       findingsFirst={page === 4}
+      followUp={
+        online &&
+        !running &&
+        s.status === "Completed" &&
+        t?.scope === top?.scope &&
+        list.includes(r.finding?.next_test)
+          ? () => {
+              set([r.finding.next_test]);
+              choose("custom");
+              goal(s.objective);
+              go(2);
+            }
+          : null
+      }
       s={{ ...r, prior_rows: s.prior_rows }}
       t={top}
       replay={
@@ -704,7 +748,9 @@ function Desk({ app, page, go, token, children }: any) {
           {finding?.outcome && (
             <section>
               <header>
-                <h2>{finding.verification?.verdict || finding.outcome}</h2>
+                <h2>
+                  {outcome(finding.verification?.verdict || finding.outcome)}
+                </h2>
                 <button
                   onClick={() => {
                     setRun(latest);
@@ -714,7 +760,7 @@ function Desk({ app, page, go, token, children }: any) {
                   Open findings →
                 </button>
               </header>
-              {finding.finding?.evidence}
+              {summary(finding)}
             </section>
           )}
           {t && (
@@ -755,6 +801,30 @@ function Desk({ app, page, go, token, children }: any) {
               configured assertions.
             </p>
             <Routes t={t} />
+            {!managed && (
+              <details>
+                <summary>What else could we test?</summary>
+                {!list.includes("stall") && (
+                  <p>
+                    To test database traffic, ask the staging operator to place
+                    a relay between the application and its database and
+                    authorize dependency tests. An incoming connection test
+                    cannot establish database behavior.
+                  </p>
+                )}
+                {!list.includes("intermittent") && (
+                  <p>
+                    Alternating interruptions require a dedicated incoming relay
+                    with repeated read-only checks. Existing database
+                    connections use a separate policy.
+                  </p>
+                )}
+                <small>
+                  Only tests enabled by the current local policy can run.
+                  Changing the policy requires reconnecting.
+                </small>
+              </details>
+            )}
           </section>
           <section>
             <h2>2　Choose your tests</h2>
@@ -772,8 +842,8 @@ function Desk({ app, page, go, token, children }: any) {
             </div>
             <p>
               {mode === "guided"
-                ? "Leave all unchecked for one AI recommendation, or select tests for AI to prioritize after measuring normal behavior."
-                : "Choose tests in the order you want. AI will explain the predictions and analyze results."}{" "}
+                ? "Let AI pick one test or choose several for AI to put in order."
+                : "Pick your tests and set their order."}{" "}
               Each test requires your approval.
             </p>
             <header>
@@ -957,7 +1027,7 @@ function Desk({ app, page, go, token, children }: any) {
                   </small>
                   <h2>
                     {pending
-                      ? "Waiting for your approval"
+                      ? "Ready for review"
                       : running
                         ? s.phase || "Starting…"
                         : s.status === "Paused"
@@ -1021,7 +1091,8 @@ function Desk({ app, page, go, token, children }: any) {
                   <b>
                     {i + 1}　{name(x.fault)}
                   </b>
-                  {x.outcome} {x.status} {x.repair && " · Repair " + x.repair}
+                  {outcome(x.outcome)} {x.status}{" "}
+                  {x.repair && " · Repair " + x.repair}
                 </div>
               ))}
               {s.memory && (
@@ -1056,10 +1127,7 @@ function Desk({ app, page, go, token, children }: any) {
               )}
             </section>
             {pending && results.length > 0 && (
-              <p>
-                Review the previous results below before deciding on the next
-                test.
-              </p>
+              <p>Check the last result below before continuing.</p>
             )}
             {pending && (
               <section
@@ -1068,66 +1136,58 @@ function Desk({ app, page, go, token, children }: any) {
                 aria-label="Decision required"
               >
                 <small>
-                  {app.name} · {managed ? "Managed evaluation" : "Staging"} ·{" "}
-                  {top.target}
+                  {app.name} · {managed ? "Demo" : "Test environment"}
+                  {!repair &&
+                  !s.replay_of &&
+                  s.ranking?.[0]?.fault === proposal.fault
+                    ? " · AI pick"
+                    : ""}
                 </small>
                 <h2>
-                  {repair ? "Try a temporary ETA cache?" : name(proposal.fault)}
+                  {repair
+                    ? "Try saving delivery estimates?"
+                    : name(proposal.fault)}
                 </h2>
-                {repair ? (
-                  <>
-                    {" "}
-                    <Scope t={top} f={s.plan.fault} />
-                    <p>
-                      Store successful carrier estimates for 30 seconds in this
-                      run and replay {name(s.plan.fault)} once. Cold reads can
-                      still fail and estimates can be stale. The cache is
-                      discarded after this test.
-                    </p>
-                  </>
-                ) : (
-                  <>
-                    <Scope t={top} f={proposal.fault} />
-                    <h3>
-                      {s.replay_of
-                        ? "Original test"
-                        : s.ranking?.[0]?.fault === proposal.fault
-                          ? "AI recommendation"
-                          : "Selected test"}{" "}
-                      · Prediction only
-                    </h3>
-                    <p>
-                      {proposal.hypothesis} {proposal.reason}{" "}
+                {repair && (
+                  <p>
+                    Save estimates for 30 seconds and repeat the test once.
+                    Estimates may be outdated. First visits can still fail.
+                  </p>
+                )}
+                <Scope t={top} f={repair ? s.plan.fault : proposal.fault} />
+                <Routes t={top} />
+                <p>Then we’ll check if the app works normally.</p>
+                <details>
+                  <summary>
+                    {repair ? "Test details" : "Why this test?"}
+                  </summary>
+                  <TestDetails t={top} />
+                  {!repair && (
+                    <>
+                      <p>
+                        {proposal.hypothesis} {proposal.reason}
+                      </p>
                       {proposal.history_used && (
-                        <small>
-                          AI cited prior findings in this prediction.
-                        </small>
+                        <small>AI used earlier findings.</small>
                       )}
-                    </p>
-                    {s.ranking?.length > 1 && (
-                      <details>
-                        <summary>Compare AI predictions</summary>
-                        {s.ranking.map((x) => (
+                      {s.ranking
+                        ?.filter((x) => x.fault !== proposal.fault)
+                        .map((x) => (
                           <p key={x.fault}>
-                            <b>{name(x.fault)}</b> {x.hypothesis} {x.reason}
+                            <b>{name(x.fault)}</b>
+                            {x.hypothesis} {x.reason}
                           </p>
                         ))}
-                      </details>
-                    )}
-                  </>
-                )}
-                <Routes t={top} />
-                <p>
-                  The fault clears after the checks. We repeat the normal
-                  workload to confirm recovery before continuing.
-                </p>
+                    </>
+                  )}
+                </details>
                 <div className="row">
                   <button
                     disabled={busy || !online}
                     className="primary"
                     onClick={() => decide(true)}
                   >
-                    Approve {pending.kind}
+                    {repair ? "Try fix and retest" : "Approve test"}
                   </button>
                   <button disabled={busy} onClick={() => decide(false)}>
                     Reject

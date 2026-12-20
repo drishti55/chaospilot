@@ -16,6 +16,7 @@ lock = Lock()
 lease = ""
 until = 0
 mode = ""
+first_connection = 0
 counts = {"connections": 0, "affected": 0, "forwarded": 0, "requests": 0, "stalled": 0}
 
 
@@ -24,7 +25,7 @@ class Control(BaseHTTPRequestHandler):
         pass
 
     def do_POST(self):
-        global lease, until, mode
+        global lease, until, mode, first_connection
         if not secrets.compare_digest(
             self.headers.get("Authorization", ""), "Bearer " + token
         ):
@@ -38,9 +39,17 @@ class Control(BaseHTTPRequestHandler):
                 if self.path == "/clear":
                     until = 0
                 elif (
-                    self.path in ("/latency", "/disconnect", "/dependency", "/stall")
+                    self.path
+                    in (
+                        "/latency",
+                        "/disconnect",
+                        "/dependency",
+                        "/stall",
+                        "/intermittent",
+                    )
                     and now >= until
                 ):
+                    first_connection = counts["connections"]
                     mode = self.path[1:]
                     lease = owner
                     until = now + 8
@@ -78,6 +87,12 @@ async def forward(reader, writer):
         with lock:
             counts["connections"] += 1
             fault = mode if time.monotonic() < until else None
+            if fault == "intermittent":
+                fault = (
+                    "disconnect"
+                    if (counts["connections"] - first_connection) % 2
+                    else None
+                )
             if fault:
                 counts["affected"] += 1
         if fault in ("disconnect", "dependency"):

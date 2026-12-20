@@ -17,6 +17,7 @@ from sqlalchemy import (
 from connected import install
 from investigation import Investigation
 from typing import Literal
+from connector.bridge import StagingFault
 import parcel, bridge
 from pydantic import StrictBool, Field
 from engine import Run, Schema
@@ -74,9 +75,7 @@ class Created(Schema):
 
 
 class Plan(Schema):
-    tests: list[Literal["latency", "dependency", "disconnect", "stall"]] = Field(
-        default_factory=list, max_length=3
-    )
+    tests: list[StagingFault] = Field(default_factory=list, max_length=3)
     memory: StrictBool = False
     mode: Literal["guided", "custom"] = "guided"
 

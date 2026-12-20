@@ -1,0 +1,34 @@
+{
+  "environment": "staging",
+  "project": "gitea-database",
+  "services": [
+    "gitea",
+    "db-relay",
+    "db"
+  ],
+  "target": "db",
+  "relay": "db-relay",
+  "source": "gitea",
+  "control": "http://127.0.0.1:18983",
+  "faults": [
+    "latency",
+    "dependency",
+    "stall"
+  ],
+  "probes": [
+    {
+      "service": "gitea",
+      "url": "http://127.0.0.1:3100/api/v1/repos/search",
+      "max_ms": 250,
+      "equals": {
+        "ok": true
+      }
+    },
+    {
+      "service": "gitea",
+      "url": "http://127.0.0.1:3100/api/v1/version",
+      "max_ms": 250,
+      "contains": "version"
+    }
+  ]
+}

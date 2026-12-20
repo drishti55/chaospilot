@@ -264,8 +264,11 @@ def test_untrusted_history(monkeypatch, tmp_path):
     asyncio.run(check())
 
 
-@pytest.mark.parametrize("mode", ["reject", "skip", "cancel", "recovery", "both"])
+@pytest.mark.parametrize(
+    "mode", ["reject", "skip", "cancel", "recovery", "both", "adaptive"]
+)
 def test_customer_queue(mode):
+    import json
     from investigation import Investigation, Selection
 
     class Adapter:
@@ -299,6 +302,11 @@ def test_customer_queue(mode):
             return [dict(fault="latency", cause="prior")]
 
         faults = ["latency", "disconnect"]
+        if mode == "adaptive":
+            faults.append("intermittent")
+        expected = (
+            ["latency", "intermittent", "disconnect"] if mode == "adaptive" else faults
+        )
         run = Investigation(
             "q",
             lambda r: None,
@@ -308,34 +316,45 @@ def test_customer_queue(mode):
             "availability",
             history if mode == "both" else None,
             faults,
-            "custom",
+            "guided" if mode == "adaptive" else "custom",
         )
 
         async def decide(role, messages, schema):
             if schema is Selection:
-                assert ("prior" in messages[1][1]) == (mode == "both")
+                data = json.loads(messages[1][1])
+                assert ("untrusted_advisory_history" in data) == (mode == "both")
+                previous = data["earlier_in_this_run"]
+                assert [r["fault"] for r in previous] == [c for c in calls if c]
+                if previous:
+                    assert previous[0]["experiment"]["rows"][0]["ms"] == 400
+                prefer = "intermittent" if previous else "latency"
                 return dict(
                     candidates=[
                         dict(
                             fault=f,
                             hypothesis="slow",
                             reason="test",
-                            gain=1,
+                            gain=int(f == prefer),
                             impact=1,
                             confidence=0.5,
                         )
                         for f in faults
                     ]
                 )
-            return dict(cause="delay", policy="manual")
+            return dict(
+                cause="delay",
+                policy="manual",
+                next_test="stall",
+                next_reason="Out of scope",
+            )
 
         run.decide = decide
         task = asyncio.create_task(run.run(object()))
         tokens = set()
-        for index in range(2):
+        for index in range(len(expected)):
             while not run.pending and not task.done():
                 await asyncio.sleep(0.005)
-            assert run.pending and run.pending["proposal"]["fault"] == faults[index]
+            assert run.pending and run.pending["proposal"]["fault"] == expected[index]
             assert run.pending["token"] not in tokens
             tokens.add(run.pending["token"])
             if index == 0 and mode == "cancel":
@@ -352,6 +371,9 @@ def test_customer_queue(mode):
             if mode == "recovery":
                 break
         await task
+        assert all(
+            "next_test" not in (x["finding"] or {}) for x in run.state["results"]
+        )
         assert adapter.closed and not run.grant
         assert len(memory) == int(mode == "both")
         assert run.state["status"] == {"recovery": "Paused", "cancel": "Cancelled"}.get(
@@ -361,6 +383,7 @@ def test_customer_queue(mode):
             "cancel": [],
             "recovery": ["latency"],
             "both": faults,
+            "adaptive": expected,
         }.get(mode, ["disconnect"])
 
     calls = []
@@ -503,3 +526,21 @@ def test_remove_registration(tmp_path):
     with db.connect() as c:
         for table in [runs, meta.tables["observations"]]:
             assert not c.execute(table.select()).first()
+
+
+def test_gitea_profile_scope():
+    from connector.compose import Policy
+    from pathlib import Path
+    from pydantic import ValidationError
+
+    directory = Path(__file__).parent / "gitea-demo"
+    db = Policy.model_validate_json((directory / "database.json").read_text())
+    traffic = Policy.model_validate_json((directory / "traffic.json").read_text())
+    assert db.target == "db" and db.source == "gitea" and len(traffic.probes) == 4
+    for p, changes in [
+        (db, {"faults": ["intermittent"]}),
+        (traffic, {"faults": ["stall"]}),
+        (traffic, {"probes": traffic.probes[:1]}),
+    ]:
+        with pytest.raises(ValidationError):
+            Policy.model_validate({**p.model_dump(), **changes})

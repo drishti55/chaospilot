@@ -9,6 +9,7 @@ import time
 import uuid
 from datetime import UTC
 from typing import Literal
+from connector.bridge import StagingFault
 from urllib.parse import urlsplit
 
 import httpx
@@ -51,9 +52,7 @@ class Policy(Strict):
     target: str
     source: str | None = None
     probes: list[Probe] = Field(min_length=1, max_length=6)
-    faults: list[Literal["latency", "disconnect", "dependency", "stall"]] = Field(
-        min_length=1
-    )
+    faults: list[StagingFault] = Field(min_length=1)
     log_services: list[str] = []
     config_context: dict[str, str] = {}
 
@@ -89,6 +88,17 @@ class Policy(Strict):
         ):
             raise ValueError(
                 "Use dependency for internal edges, disconnect for ingress"
+            )
+        if "intermittent" in self.faults and (
+            self.source
+            or len(self.probes) < 2
+            or any(
+                x.service != self.relay or x.method not in ("GET", "HEAD")
+                for x in self.probes
+            )
+        ):
+            raise ValueError(
+                "Alternating interruptions need at least two read-only checks through the ingress relay"
             )
         for url in [self.control, *(p.url for p in self.probes)]:
             u = urlsplit(url)
@@ -181,7 +191,11 @@ class Compose:
                         raise ValueError("Relay ports must be loopback only")
                     if b["HostIp"] == "127.0.0.1" and key.endswith("/tcp"):
                         ports[int(b["HostPort"])] = (name, key)
+            image = spec.get("image", "").split("/")[-1].split(":")[0].split("@")[0]
             nodes[name] = dict(
+                component=image
+                if image in {"postgres", "mysql", "mariadb", "mongo", "redis", "gitea"}
+                else None,
                 container=ids[0],
                 health=item["State"].get("Health", {}).get("Status", "running"),
                 healthcheck=bool(spec.get("healthcheck")),
@@ -317,6 +331,13 @@ class Compose:
             if fault
             else forwarded > 0 and affected == 0
         )
+        if fault == "intermittent":
+            valid = (
+                delta == len(rows)
+                and affected == (delta + 1) // 2
+                and forwarded == delta // 2
+                and time.monotonic() - began < 8
+            )
         if "stall" in self.p.faults:
             traffic = end["requests"] - start["requests"]
             blocked = end["stalled"] - start["stalled"]

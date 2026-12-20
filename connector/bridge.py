@@ -12,6 +12,9 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from typing import Literal
 
 
+StagingFault = Literal["latency", "disconnect", "dependency", "stall", "intermittent"]
+
+
 class Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
@@ -27,9 +30,10 @@ class Inventory(Strict):
     services: list[str] = Field(min_length=1, max_length=25)
     edges: list[Edge] = Field(max_length=150)
     target: str
-    faults: list[Literal["latency", "disconnect", "dependency", "stall"]] = Field(
-        min_length=1, max_length=4
-    )
+    faults: list[StagingFault] = Field(min_length=1, max_length=4)
+    components: dict[
+        str, Literal["postgres", "mysql", "mariadb", "mongo", "redis", "gitea"]
+    ] = Field(default_factory=dict, max_length=25)
     relay: str | None = None
     routes: list[str] = Field(default_factory=list, max_length=6)
     budgets: list[int] = Field(min_length=1, max_length=6)
@@ -40,6 +44,12 @@ class Inventory(Strict):
             not re.fullmatch(r"[A-Za-z0-9_.-]{1,255}", name) for name in self.services
         ):
             raise ValueError("Invalid Compose service name")
+        if (
+            not set(self.components) <= set(self.services)
+            or len(set(self.faults)) != len(self.faults)
+            or len(self.faults) > 3
+        ):
+            raise ValueError("Invalid service or test set")
         if self.relay and (
             self.relay not in self.services or self.relay == self.target
         ):
@@ -82,7 +92,7 @@ class Command(Strict):
     id: str
     run: str
     expires: float
-    fault: Literal["latency", "disconnect", "dependency", "stall"] | None
+    fault: StagingFault | None
 
 
 async def serve(adapter, url, share_paths=False):
@@ -107,6 +117,13 @@ async def serve(adapter, url, share_paths=False):
         services=p.services,
         target=p.target,
         relay=p.relay,
+        components={
+            k: n["component"]
+            for k, n in topology["nodes"].items()
+            if n.get("component")
+        }
+        if share_paths
+        else {},
         routes=[x.method + " " + urlsplit(x.url).path for x in p.probes]
         if share_paths
         else [],
@@ -116,7 +133,11 @@ async def serve(adapter, url, share_paths=False):
     )
     print("Local scope:", p.project, p.target, p.faults)
     if inventory.routes:
-        print("Paths shared with dashboard and model:", inventory.routes)
+        print(
+            "Public paths and component types shared with dashboard and model:",
+            inventory.routes,
+            inventory.components,
+        )
     else:
         print("Review local endpoints in the policy file before connecting.")
     print(
@@ -139,6 +160,7 @@ async def serve(adapter, url, share_paths=False):
             if share_paths or exc.response.status_code != 422:
                 raise
             # Older brokers reject the optional topology fields.
+            payload.pop("components")
             payload.pop("routes")
             payload.pop("relay")
             registration = await post("register", **payload)

@@ -1,0 +1,26 @@
+services:
+  db:
+    labels: {chaospilot.environment: staging}
+  db-relay:
+    image: python:3.11-slim
+    labels: {chaospilot.environment: staging}
+    depends_on:
+      db:
+        condition: service_healthy
+    command: ["python", "/relay.py"]
+    volumes: ["../connector/relay.py:/relay.py:ro"]
+    environment:
+      UPSTREAM: db:5432
+      ENVIRONMENT: staging
+      RELAY_TOKEN: ${RELAY_TOKEN:?required}
+    ports: ["127.0.0.1:18983:8081"]
+  gitea:
+    labels: {chaospilot.environment: staging}
+    depends_on: !override
+      db-relay:
+        condition: service_started
+    ports: !override ["127.0.0.1:3100:3000"]
+    environment:
+      GITEA__database__HOST: db-relay:8080
+      GITEA__database__MAX_IDLE_CONNS: "0"
+      GITEA__server__ROOT_URL: http://localhost:3100/

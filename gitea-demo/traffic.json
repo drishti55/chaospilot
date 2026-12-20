@@ -1,0 +1,47 @@
+{
+  "environment": "staging",
+  "project": "gitea-traffic",
+  "services": [
+    "gitea",
+    "pilot-relay"
+  ],
+  "target": "gitea",
+  "relay": "pilot-relay",
+  "source": null,
+  "control": "http://127.0.0.1:18985",
+  "faults": [
+    "latency",
+    "disconnect",
+    "intermittent"
+  ],
+  "probes": [
+    {
+      "service": "pilot-relay",
+      "url": "http://127.0.0.1:18984/api/v1/repos/search",
+      "max_ms": 250,
+      "equals": {
+        "ok": true
+      }
+    },
+    {
+      "service": "pilot-relay",
+      "url": "http://127.0.0.1:18984/api/v1/version",
+      "max_ms": 250,
+      "contains": "version"
+    },
+    {
+      "service": "pilot-relay",
+      "url": "http://127.0.0.1:18984/api/v1/version",
+      "max_ms": 250,
+      "contains": "version"
+    },
+    {
+      "service": "pilot-relay",
+      "url": "http://127.0.0.1:18984/api/v1/repos/search",
+      "max_ms": 250,
+      "equals": {
+        "ok": true
+      }
+    }
+  ]
+}

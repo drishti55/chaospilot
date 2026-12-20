@@ -1,0 +1,16 @@
+services:
+  gitea:
+    labels: {chaospilot.environment: staging}
+    ports: !override ["127.0.0.1:3200:3000"]
+    environment:
+      GITEA__server__ROOT_URL: http://localhost:3200/
+  pilot-relay:
+    image: python:3.11-slim
+    labels: {chaospilot.environment: staging}
+    command: ["python", "/relay.py"]
+    volumes: ["../connector/relay.py:/relay.py:ro"]
+    environment:
+      UPSTREAM: gitea:3000
+      ENVIRONMENT: staging
+      RELAY_TOKEN: ${RELAY_TOKEN:?required}
+    ports: ["127.0.0.1:18984:8080", "127.0.0.1:18985:8081"]

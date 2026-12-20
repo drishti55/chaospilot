@@ -40,7 +40,10 @@ class Link:
             relay=self.info.relay,
             routes=self.info.routes,
             budgets=self.info.budgets,
-            nodes={s: {"health": "discovered"} for s in self.info.services},
+            nodes={
+                s: {"health": "discovered", "component": self.info.components.get(s)}
+                for s in self.info.services
+            },
             edges=[e.model_dump() for e in self.info.edges]
             + (
                 [

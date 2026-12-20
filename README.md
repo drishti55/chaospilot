@@ -120,3 +120,7 @@ The queue permits at most three distinct tests, the largest compatible Compose p
 ## AI-assisted development
 
 AI assisted with implementation, review, debugging, test design and documentation. One generated retry calculation inferred attempts by matching order IDs. Duplicate requests reuse IDs, so two rows could match one payment and produce a negative retry count. The corrected [Lab.handle](lab.py) increments a counter only when another attempt begins. The [existing tests](test_app.py) check the counter under outages and intermittent failures. Another correction in [Run.ask](engine.py) returns each tool result as a ToolMessage tied to the original call ID instead of passing it as a new user instruction.
+
+## Adaptive staging investigations
+
+The [Gitea profiles](CONNECTOR.md#expanded-gitea-investigations) separate incoming traffic tests from PostgreSQL tests. Guided queues reconsider the remaining selection after each fresh baseline using measured results from the same run. The memory switch controls prior reports independently. A suggested follow-up opens a new plan only when the connected policy still matches. Suggested coverage outside that policy requires operator setup.

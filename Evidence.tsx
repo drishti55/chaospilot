@@ -21,79 +21,128 @@ import {
 export const goals = {
   availability: ["Availability", "Can people still reach this feature?"],
   latency: ["Response time", "Will requests finish within the agreed limit?"],
-  correctness: [
-    "Response correctness",
-    "Do replies still meet the configured checks?",
-  ],
+  correctness: ["Correct answers", "Does the app give the right answer?"],
 };
 export const catalog = {
   latency: [
     "Slow connection",
-    "Add 350 ms to each new test connection.",
-    "Requests may take too long.",
+    "We’ll delay each new connection by 350 ms.",
+    "The app may respond late.",
     Clock,
   ],
   disconnect: [
-    "Connection interruption",
-    "Close new connections through the test relay.",
-    "Callers may get no reply.",
+    "Lost connection",
+    "We’ll block new connections to the app.",
+    "Requests may get no reply.",
     Unplug,
   ],
   dependency: [
-    "Dependency interruption",
-    "Close new connections to the dependency through the relay.",
-    "A dependent feature may stop responding.",
+    "Service unavailable",
+    "We’ll block new connections to the service.",
+    "Features that need it may stop working.",
     CloudOff,
   ],
+  intermittent: [
+    "Unstable connection",
+    "We’ll block every other new connection, starting with the first.",
+    "Some requests may fail.",
+    Unplug,
+  ],
   stall: [
-    "Pause traffic",
-    "Hold traffic on the dependency route for at least two seconds, until the probe batch finishes or the relay expires.",
-    "Waiting requests may time out.",
+    "Paused traffic",
+    "We’ll pause data for at least 2 seconds.",
+    "The app may stop responding.",
     Hourglass,
   ],
 };
 export function name(f: string) {
   return catalog[f]?.[0] || f;
 }
+export function outcome(value: string) {
+  return (
+    {
+      "Criteria violated": "Test failed",
+      "Criteria met": "Test passed",
+      Inconclusive: "Not enough evidence",
+      "Recovery failed": "Recovery check failed",
+      "Partially improved": "Some improvement",
+      Regression: "Worse than before",
+    }[value] || value
+  );
+}
+function feature(t: any, i: number) {
+  const route = t.routes?.[i];
+  return (
+    {
+      "GET /api/v1/repos/search": "Repository search",
+      "GET /api/v1/version": "App version",
+      "GET /track/PF-1048": "Package tracking",
+    }[route] ||
+    route ||
+    "Check " + (i + 1)
+  );
+}
 export function Scope({ t, f }: any) {
   const managed = !t.scope;
+  const target =
+    t.nodes?.[t.target]?.component === "postgres" ? "PostgreSQL" : t.target;
   return (
     <>
       <p>
         {managed
-          ? f === "latency"
-            ? "Delay each carrier response by 350 ms."
-            : "Return a temporary 503 error from the carrier."
-          : catalog[f]?.[1]}{" "}
-        {catalog[f]?.[2]}
+          ? (f === "latency"
+              ? "We’ll delay each delivery estimate by 350 ms."
+              : "We’ll make the delivery estimate unavailable.") +
+            " Tracking may slow down or fail."
+          : catalog[f]?.[1] + " " + catalog[f]?.[2]}
       </p>
       <small>
         {managed
-          ? "Managed evaluation · Carrier only · Two warm tracking checks · 7 s maximum per batch"
-          : "Staging · " +
-            (t.relay || "Local relay") +
-            " → " +
-            t.target +
-            " · All traffic on this route during one batch · 8 s maximum"}
+          ? "Carrier only · Up to 7 seconds"
+          : "All traffic on the test route to " + target + " · Up to 8 seconds"}
       </small>
     </>
   );
 }
 export function Routes({ t }: any) {
+  const limits = t.budgets || [];
+  if (!limits.length) return <small>{t.workload}</small>;
+  const labels = limits.map((_, i) => feature(t, i));
   return (
     <div className="routes">
-      {t.scope
-        ? t.budgets?.map((ms, i) => (
-            <div key={i}>
-              {t.routes?.[i] ||
-                "Local check " +
-                  (i + 1) +
-                  " · Confirm private path in staging.json"}{" "}
-              <b>≤ {ms} ms</b>
-            </div>
-          ))
-        : t.workload}
+      {new Set(limits).size === 1 ? (
+        <div>
+          <span>{[...new Set(labels)].join(" · ")}</span>
+          <b>Time limit {limits[0]} ms</b>
+        </div>
+      ) : (
+        labels.map((label, i) => (
+          <div key={i}>
+            {label}
+            <b>Time limit {limits[i]} ms</b>
+          </div>
+        ))
+      )}
     </div>
+  );
+}
+export function TestDetails({ t }: any) {
+  return (
+    <>
+      <p>
+        {t.scope ? (t.relay || "Local relay") + " → " + t.target : t.workload}
+      </p>
+      {t.scope &&
+        (t.routes?.length ? (
+          t.routes.map((route, i) => (
+            <small key={i}>
+              {route} · {t.budgets[i]} ms
+            </small>
+          ))
+        ) : (
+          <small>Private addresses. Check staging.json before approving.</small>
+        ))}
+    </>
   );
 }
 export function MapView({ t, active, recovery }: any) {
@@ -119,7 +168,9 @@ export function MapView({ t, active, recovery }: any) {
     const relay = id === t.relay || (!t.relay && id === "pilot-relay");
     const Icon = relay
       ? Route
-      : /^(postgres|mysql|mongodb|database|redis)/i.test(id)
+      : /^(postgres|mysql|mariadb|mongo|database|redis)/i.test(
+            t.nodes[id].component || id,
+          )
         ? Database
         : Server;
     return {
@@ -135,7 +186,9 @@ export function MapView({ t, active, recovery }: any) {
           <>
             <b>
               <Icon size={16} />
-              {id}
+              {t.nodes[id].component === "postgres"
+                ? "PostgreSQL (" + id + ")"
+                : id}
             </b>
             <small>
               {relay
@@ -224,29 +277,54 @@ export function score(m: any) {
       ? "Inconclusive"
       : m.passed + " / " + m.total + " passed";
 }
-function explain(r: any) {
+function reply(r: any) {
   if (r.error)
     return /timeout/i.test(r.error)
-      ? "Timeout · deadline reached"
-      : r.error + " · request failed";
-  return (
-    {
-      200: "Request succeeded",
-      502: "Upstream error",
-      503: "Temporarily unavailable",
-      504: "Gateway timed out",
-    }[r.status] ||
-    (!r.status
-      ? "No response"
-      : r.status >= 400
-        ? "Request error"
-        : "Response received")
-  );
+      ? "Timed out"
+      : r.status
+        ? "Incomplete reply"
+        : "No reply";
+  if (!r.correct) return r.status >= 500 ? "Service error" : "Unexpected reply";
+  return r.passed ? "Passed" : "Too slow";
+}
+export function summary(s: any) {
+  const x = s.experiment,
+    r = s.recovery;
+  if (!x) return "";
+  if (!x.valid) return "We couldn’t confirm the test worked.";
+  const failed = x.rows.filter((row) => !row.passed);
+  const during = !failed.length
+    ? "All checks passed during the test."
+    : failed.length === x.total &&
+        failed.every((row) => row.error && !row.status)
+      ? "We got no reply during the test."
+      : failed.every((row) => row.correct)
+        ? "The app took too long to reply."
+        : x.total === 1
+          ? "The app didn’t give the expected reply."
+          : failed.length +
+            " of " +
+            x.total +
+            " checks failed during the test.";
+  const after = !r
+    ? ""
+    : !r.valid
+      ? " Recovery is unconfirmed."
+      : r.passed !== r.total
+        ? " The app didn’t pass all checks afterward."
+        : failed.length
+          ? r.total === 1
+            ? " The next check passed."
+            : " All checks passed afterward."
+          : " Checks also passed afterward.";
+  return during + after;
 }
 export function Comparison({ samples, t }: any) {
   const max = Math.max(
     1,
-    ...samples.flatMap(([, m]) => m?.rows.map((r) => r.ms) || []),
+    ...samples.flatMap(
+      ([, m]) => m?.rows.filter((r) => !r.error).map((r) => r.ms) || [],
+    ),
   );
   return (
     <div className="grid">
@@ -254,56 +332,45 @@ export function Comparison({ samples, t }: any) {
         <article key={title}>
           <h3>{title}</h3>
           {!m ? (
-            <p>Not measured</p>
+            <small>Not measured</small>
           ) : (
             <>
               <strong
                 className={m.valid && m.total === m.passed ? "good" : "warn"}
               >
-                {score(m)}
+                {!m.valid
+                  ? "Unconfirmed"
+                  : m.total === 1
+                    ? reply(m.rows[0])
+                    : score(m)}
               </strong>
-              <small>
-                {m.rows.filter((r) => r.correct).length} correct ·{" "}
-                {m.total - m.passed} failed ·{" "}
-                {Math.round((100 * m.passed) / m.total)}% passed
-              </small>
               {m.rows.map((r, i) => (
                 <div className="sample" key={i}>
-                  <small>{r.path || t.routes?.[i] || "Check " + (i + 1)}</small>
-                  <b>
-                    {r.ms} ms {r.error ? "elapsed" : ""}
-                  </b>{" "}
-                  {t.budgets?.[i] && <small>Limit {t.budgets[i]} ms</small>}
-                  <div className="track">
-                    <div
-                      style={{
-                        width: (100 * r.ms) / max + "%",
-                        background: r.passed ? "#098372" : "#cc651e",
-                      }}
-                    />
-                  </div>
-                  {r.status} {explain(r)}
-                  <small className={!r.passed ? "warn" : ""}>
-                    {!r.correct
-                      ? "Response criteria missed"
-                      : !r.passed
-                        ? "Time limit exceeded"
-                        : "Within criteria"}
-                  </small>
+                  {m.total > 1 && (
+                    <small className={r.passed ? "" : "warn"}>
+                      {feature(t, i)} · {reply(r)}
+                    </small>
+                  )}
+                  {r.error ? (
+                    <small>
+                      {/timeout/i.test(r.error) ? "Waited " : "Failed after "}
+                      {r.ms} ms
+                    </small>
+                  ) : (
+                    <>
+                      <b>{r.ms} ms</b>
+                      <div className="track">
+                        <div
+                          style={{
+                            width: (100 * r.ms) / max + "%",
+                            background: r.passed ? "#098372" : "#cc651e",
+                          }}
+                        />
+                      </div>
+                    </>
+                  )}
                 </div>
               ))}
-              {m.witness && (
-                <small>
-                  Direct carrier check · HTTP {m.witness.status} ·{" "}
-                  {m.witness.ms} ms
-                </small>
-              )}
-              {m.affected != null && (
-                <small>
-                  {m.affected} affected connections · {m.stalled_chunks} stalled
-                  chunks
-                </small>
-              )}
             </>
           )}
         </article>
@@ -311,104 +378,162 @@ export function Comparison({ samples, t }: any) {
     </div>
   );
 }
-export function Result({ s, t, replay, findingsFirst }: any) {
+export function Result({ s, t, replay, findingsFirst, followUp }: any) {
   const f = s.finding,
     x = s.experiment,
     v = s.verification;
   const old = s.prior_rows;
-  const valid = x?.valid && s.recovery?.valid;
+  if (!x)
+    return (
+      <section>
+        <header>
+          <h2>{s.decision ? name(s.plan?.fault) : "Before the test"}</h2>
+          <b>{s.decision || score(s.baseline)}</b>
+        </header>
+        {!s.decision &&
+          s.baseline?.rows.map((r, i) => (
+            <small key={i}>
+              {feature(t, i)} · {reply(r)} · {r.ms} ms
+            </small>
+          ))}
+      </section>
+    );
   const evidence = (
     <>
-      {" "}
-      {s.decision && !x ? (
-        <p>{s.decision} · No fault applied.</p>
-      ) : (
-        <p>
-          Normal checks establish the comparison before a failure. Bars show
-          elapsed time per request. Recovery checks follow cleanup and do not
-          verify a repair.
-        </p>
-      )}
       <Routes t={t} />
       <Comparison
         t={t}
         samples={[
-          ["Before failure", s.baseline],
-          ["During failure", x],
-          ["After cleanup", s.recovery],
+          ["Before", s.baseline],
+          ["During the test", x],
+          ["After", s.recovery],
         ]}
       />
     </>
   );
+  const missed = x.rows.findIndex((r) => !r.passed);
+  const search = t.routes?.[missed] === "GET /api/v1/repos/search";
   return (
     <section>
       <header>
-        <h2>
-          {s.experiment || s.decision
-            ? name(s.plan?.fault)
-            : "How your application works normally"}
-        </h2>
-        <b>{s.outcome}</b>
+        <h2>{name(s.plan?.fault) || "Test results"}</h2>
+        <b className={x.valid && x.passed === x.total ? "good" : "warn"}>
+          {outcome(s.outcome)}
+        </b>
       </header>
-      {findingsFirst && f ? (
+      <p className="takeaway">{summary(s)}</p>
+      {findingsFirst ? (
         <details>
-          <summary>Compare normal, failure and recovery checks</summary>
+          <summary>See all three checks</summary>
           {evidence}
         </details>
       ) : (
         evidence
       )}
-      {f && x && (
-        <>
-          <h3>What this means for your business</h3>
-          <p>
-            {!valid
-              ? "The measurements are inconclusive."
-              : x.passed === x.total
-                ? "All sampled requests met the configured checks under this fault."
-                : x.total -
-                  x.passed +
-                  " of " +
-                  x.total +
-                  " checks missed the criteria. " +
-                  (t.scope
-                    ? "Callers of the tested route could see delays or unusable replies. Other features were not tested."
-                    : "People checking this shipment could see a delay or lose access to its estimate.")}{" "}
-            No customer traffic was measured.
-          </p>
-          <h3>AI assessment</h3>
-          <p>
-            {f.cause || f.diagnosis} {f.evidence}
-          </p>
-          <small>Uncertainty · {f.uncertainty}</small>
-          <h3>Findings and fixes</h3>
-          <p>{f.recommendation}</p>
-          {t.scope && (
-            <p>
-              Injected network effects alone do not establish a code defect. An
-              engineer must review and deploy any change locally.
-            </p>
-          )}
-          {!!f.alternatives?.length && (
-            <div className="grid">
-              {f.alternatives.map((a, i) => (
-                <article key={i}>
-                  <b>{a.name}</b>
-                  {i === 0 && f.alternatives.length > 1 && (
-                    <small className="good">
-                      AI first choice · Review required
-                    </small>
-                  )}
-                  <p>{a.approach}</p>
-                  {a.benefit}
-                  <p>Trade-off · {a.tradeoff}</p>
-                  <small>
-                    {a.effort} estimated effort · Engineering review
+      {x.valid && missed >= 0 && (
+        <p>
+          {search
+            ? "People might have trouble finding repositories."
+            : !t.scope
+              ? "People might struggle to track a package."
+              : "People using this feature may see a delay or an error."}{" "}
+          This was a test.
+        </p>
+      )}
+      <details>
+        <summary>Check details</summary>
+        <TestDetails t={t} />
+        {[s.baseline, x, s.recovery].map(
+          (m, i) =>
+            m && (
+              <div key={i}>
+                <b>
+                  {["Before", "During", "After"][i]} · {score(m)}
+                </b>
+                {m.rows.map((r, j) => (
+                  <small key={j}>
+                    {feature(t, j)} · {r.error || "HTTP " + r.status} · {r.ms}{" "}
+                    ms ·{" "}
+                    {r.correct
+                      ? "Expected reply"
+                      : "Unexpected or missing reply"}
                   </small>
-                </article>
-              ))}
-            </div>
+                ))}
+                {m.witness && (
+                  <small>
+                    Carrier · HTTP {m.witness.status} · {m.witness.ms} ms
+                  </small>
+                )}
+                {m.affected != null && (
+                  <small>
+                    Connections affected · {m.affected}　Data blocks paused ·{" "}
+                    {m.stalled_chunks}
+                  </small>
+                )}
+              </div>
+            ),
+        )}
+      </details>
+      {f && (
+        <>
+          {f.next_test && (
+            <article>
+              <b>Suggested next test · {name(f.next_test)}</b>
+              {followUp && (
+                <button onClick={followUp}>Review in planner →</button>
+              )}
+            </article>
           )}
+          {f.recommendation && (
+            <>
+              <h3>What to do next</h3>
+              <p>
+                {f.recommendation.length <= 145 &&
+                !/pilot-relay|probe|transient|latency|endpoint|staging.json/i.test(
+                  f.recommendation,
+                )
+                  ? f.recommendation
+                  : !x.valid
+                    ? "Check the test setup before trying again."
+                    : s.supported
+                      ? "Try saving recent delivery estimates, then repeat the test."
+                      : missed < 0
+                        ? "Try another test to check a different risk."
+                        : "Review the failed checks with your team before making changes."}
+              </p>
+            </>
+          )}
+          <details>
+            <summary>AI explanation and possible fixes</summary>
+            <p>
+              {f.cause || f.diagnosis} {f.evidence}
+            </p>
+            <small>{f.uncertainty}</small>
+            <p>{f.recommendation}</p>
+            {f.next_reason && <p>{f.next_reason}</p>}
+            {f.configuration_advice && t.scope && (
+              <p>Requires setup · {f.configuration_advice}</p>
+            )}
+            {t.scope && (
+              <small>Your team reviews and applies any changes.</small>
+            )}
+            {!!f.alternatives?.length && (
+              <div className="grid">
+                {f.alternatives.map((a, i) => (
+                  <article key={i}>
+                    <b>{a.name}</b>
+                    {!i && f.alternatives.length > 1 && (
+                      <small>AI first choice</small>
+                    )}
+                    <p>{a.approach}</p>
+                    {a.benefit}
+                    <p>Trade-off · {a.tradeoff}</p>
+                    <small>{a.effort} effort</small>
+                  </article>
+                ))}
+              </div>
+            )}
+          </details>
           {s.applied && (
             <p>
               Temporary 30-second ETA cache · Warm reads can return stale
@@ -416,19 +541,17 @@ export function Result({ s, t, replay, findingsFirst }: any) {
             </p>
           )}
           {s.decision && x && <p>Repair {s.decision.toLowerCase()}</p>}
-          {replay && (
-            <button onClick={replay}>Verify after deployment →</button>
-          )}
+          {replay && <button onClick={replay}>Test again after a fix →</button>}
         </>
       )}
       {(v || (old && x)) && (
         <>
-          <h3>Same test, same criteria · {v?.verdict || s.outcome}</h3>
+          <h3>Did the change help? · {outcome(v?.verdict || s.outcome)}</h3>
           <Comparison
             t={t}
             samples={[
               [
-                "Original failure",
+                "Original test",
                 v
                   ? x
                   : {
@@ -438,7 +561,7 @@ export function Result({ s, t, replay, findingsFirst }: any) {
                       passed: old.filter((r) => r.passed).length,
                     },
               ],
-              ["Replay under failure", v?.experiment || x],
+              ["Repeat test", v?.experiment || x],
             ]}
           />
           <div className="metrics">

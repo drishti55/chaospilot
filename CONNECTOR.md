@@ -101,3 +101,20 @@ docker compose -f connector/examples/2.compose.yaml down
 ## Opt-in pooled dependency stall
 
 For dedicated staging routes with a named source, the optional stall fault holds all client-to-upstream traffic including existing pooled connections for the workload window (minimum two seconds, eight-second relay lease). It requires a matching updated relay. Only use it on isolated read-only workloads. Held writes might execute after a caller times out. The optional stall_status and stall_contains fields set a separate failure-response contract. Other criteria still apply. LISTEN_PORT can override the relay data port for internal dependencies. See the repository's case-study directory.
+
+## Expanded Gitea investigations
+
+Use Docker Compose 2.24.4 or newer for the port overrides. Start the local workspace at http://127.0.0.1:8090 and register a separate application for each profile. Save each local token privately. In **Save access**, expand **Using the bundled Gitea demo?** for commands containing the application ID.
+
+| Profile | Command from repository root | Local confirmation | Available tests |
+|---|---|---|---|
+| Database | `bash gitea-demo/profile.sh database APP_ID` | `gitea-database` | New connection delay, new connection loss, traffic stall |
+| Incoming traffic | `bash gitea-demo/profile.sh traffic APP_ID` | `gitea-traffic` | Delay, disconnection, alternating interruptions |
+
+Both profiles use separate volumes and loopback ports. They send public request paths and recognized component types to the dashboard and hosted model. Each checks repository search for a successful JSON response and version for the expected text within 250 ms. Search can succeed with no repositories. These checks do not verify a particular repository or any write operation.
+
+The database profile uses port 3100 and disables idle database pooling to exercise new PostgreSQL connections. A stall can also affect established traffic. The traffic profile uses port 3200 and probes through port 18984 in search, version, version, search order. Alternating interruptions close odd-numbered connections and forward even ones. Keep other traffic off the test routes. Aggregate counters cannot attribute an individual database operation to a request.
+
+Replace APP_ID with `--check` for normal requests only or `--stop` to stop the profile while retaining volumes. Starting a profile recreates its relay. Stop the previous worker before reconnecting. Each experiment still needs its own approval.
+
+For the live Railway dashboard, append `railway` after APP_ID and use the token from that dashboard. The test services still run locally.
