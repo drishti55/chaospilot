@@ -1281,18 +1281,19 @@ td {
 }
 .desk-switch {
   margin-left: auto;
-  position: relative;
+  gap: 9px;
+  min-width: 0;
   max-width: 48%;
 }
 .desk-switch svg {
-  position: absolute;
-  left: 12px;
+  flex: none;
   pointer-events: none;
   color: var(--accent);
 }
 .desk-switch select {
   min-width: 0;
-  padding: 9px 14px 9px 38px;
+  padding: 9px 14px;
+  text-overflow: ellipsis;
   font-weight: 550;
   border-radius: 10px;
 }
@@ -1554,9 +1555,6 @@ td {
   }
   .workspace .overview > div:last-child svg {
     grid-row: span 2;
-  }
-  .desk-switch {
-    min-width: 0;
   }
   .workspace h2 {
     font-size: 18px;
