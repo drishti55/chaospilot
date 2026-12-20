@@ -1,6 +1,7 @@
 """Shared graph for the managed HTTP adapter and outbound Compose workers."""
 
 import json
+from openai import RateLimitError
 import time
 import re
 from typing import Literal
@@ -308,7 +309,11 @@ class Investigation(Run):
             ("human", json.dumps(data)),
         ]
         try:
-            return await self.decide(role, messages, schema)
+            if not self.state.get("ai_limited"):
+                return await self.decide(role, messages, schema)
+        except RateLimitError:
+            self.state["ai_limited"] = True
+            self.event("AI rate limit reached", role=role)
         except ValidationError as exc:
             # Only tolerate malformed advisory output, never a failed measurement or grant.
             if exc.title != schema.__name__:
@@ -320,6 +325,18 @@ class Investigation(Run):
                 self.event("Using selected order without AI predictions", role=role)
                 return {"candidates": []}
             raise
+
+        # No more model calls for this run. Never infer a fault from free text.
+        if schema is Coverage or schema is Finding:
+            return None
+        if schema is Selection:
+            return {"candidates": []}
+        if schema is TestIntent:
+            return dict(
+                tests=[],
+                unsupported="AI is busy. Select tests manually or try your request later.",
+            )
+        raise RuntimeError("Unknown advisory schema")
 
     def graph(self):
         graph = StateGraph(dict)
@@ -362,7 +379,8 @@ class Investigation(Run):
                 Coverage,
             )
             return update(
-                "Services reviewed", coverage=validated_coverage(topology, advice)
+                "Services reviewed",
+                coverage=validated_coverage(topology, advice) if advice else None,
             )
 
         async def plan(s):

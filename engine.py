@@ -399,6 +399,9 @@ class Run:
                         ms=int((now() - t) * 1000),
                     )
                     status = getattr(e, "status_code", None)
+                    if status == 429 and self.state.get("application"):
+                        # Connected investigations can continue without model advice.
+                        raise
                     if status == 429 and attempt < 2:
                         headers = getattr(getattr(e, "response", None), "headers", {})
                         try:

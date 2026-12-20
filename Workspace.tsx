@@ -1278,7 +1278,42 @@ function Desk({ app, page, tab, go, token, saveToken, children }: any) {
                   </div>
                 )}
                 {s.cleanup_notice && <p role="alert">{s.cleanup_notice}</p>}
-                {s.error && (
+                {(s.ai_limited || s.error?.includes("RateLimit")) && (
+                  <div className="request-box" role="status">
+                    <b>AI reached its usage limit</b>
+                    {running && q.length ? (
+                      <span>
+                        We’ll use the selected tests without AI advice. Each
+                        test still needs your approval.
+                      </span>
+                    ) : (
+                      <>
+                        <span>
+                          {s.experiment || results.length
+                            ? "Review the recorded checks in Findings."
+                            : "No failure test ran. You can select tests manually."}
+                        </span>
+                        {!running && (
+                          <button
+                            onClick={() => {
+                              choose("custom");
+                              set(
+                                q
+                                  .slice(results.length)
+                                  .map((x) => x.fault)
+                                  .filter((f) => list.includes(f)),
+                              );
+                              go(2);
+                            }}
+                          >
+                            Choose tests manually
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </div>
+                )}
+                {s.error && !s.error.includes("RateLimit") && (
                   <p role="alert">
                     {s.error === "ValidationError" &&
                     s.experiment &&
@@ -1382,11 +1417,13 @@ function Desk({ app, page, tab, go, token, saveToken, children }: any) {
                 {q.length > 0 && (
                   <small>
                     {results.length} of {q.length} reviewed ·{" "}
-                    {s.mode === "describe"
-                      ? "Custom test"
-                      : s.mode === "custom"
-                        ? "Custom order"
-                        : "AI-guided"}
+                    {s.ai_limited
+                      ? "AI paused"
+                      : s.mode === "describe"
+                        ? "Custom test"
+                        : s.mode === "custom"
+                          ? "Custom order"
+                          : "AI-guided"}
                   </small>
                 )}
                 {q.map((x, i) => (

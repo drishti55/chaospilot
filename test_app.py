@@ -823,3 +823,70 @@ def test_rotate_connector_token(tmp_path, monkeypatch):
 
     assert register(registration["token"]).status_code == 403
     assert register(response.json()["token"]).status_code == 200
+
+
+@pytest.mark.parametrize("mode", ["selected", "empty", "describe"])
+def test_rate_limit_preserves_approval(mode):
+    import httpx
+    from openai import RateLimitError
+    from investigation import Investigation
+
+    calls = []
+    faults = ["latency", "dependency", "stall"]
+
+    class Adapter:
+        def reset(self):
+            pass
+
+        async def measure(self, fault):
+            calls.append(fault)
+            return dict(
+                valid=True,
+                total=1,
+                passed=1,
+                rows=[dict(probe=0, passed=True, correct=True, status=200, ms=10)],
+            )
+
+    class Limited:
+        def bind_tools(self, *a, **kw):
+            return self
+
+        async def ainvoke(self, messages):
+            response = httpx.Response(
+                429, request=httpx.Request("POST", "https://example.invalid")
+            )
+            raise RateLimitError("quota", response=response, body=None)
+
+    async def check():
+        run = Investigation(
+            "limited",
+            lambda _: None,
+            "app",
+            Adapter(),
+            dict(faults=faults, nodes={"db": {}}, target="db"),
+            "availability",
+            selected=faults if mode == "selected" else [],
+            mode="describe" if mode == "describe" else "guided",
+        )
+        run.state["request_text"] = "slow connection"
+        task = asyncio.create_task(run.run(Limited()))
+        approvals = []
+        while not task.done():
+            if run.pending:
+                assert [c for c in calls if c] == approvals
+                approvals.append(run.pending["proposal"]["fault"])
+                run.pending = None
+                run.answer.put_nowait(True)
+            await asyncio.sleep(0.005)
+        await task
+        assert run.state["ai_limited"] and run.calls == 1
+        if mode == "selected":
+            assert run.state["status"] == "Completed"
+            assert approvals == faults
+            assert calls == [v for f in faults for v in (None, f, None)]
+            assert all(r["analysis_unavailable"] for r in run.state["results"])
+        else:
+            assert not approvals and calls == [None]
+            assert run.state["status"] == "Inconclusive"
+
+    asyncio.run(asyncio.wait_for(check(), 5))
