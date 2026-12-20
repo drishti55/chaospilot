@@ -503,3 +503,20 @@ td {
   padding: 10px;
   border-bottom: 1px solid var(--line);
 }
+.app-entry {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border-top: 1px solid var(--line);
+}
+.app-entry .list {
+  border: 0;
+  min-width: 0;
+}
+.app-entry .danger {
+  color: #a12828;
+  border-color: #eac6c6;
+}
+.app-entry .danger:hover:not(:disabled) {
+  background: #fff1f1;
+}

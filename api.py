@@ -456,7 +456,7 @@ async def verification(req: Request, id: str) -> dict:
     return read(req, id)["state"].get("verification", {})
 
 
-resolve = install(app, meta, db)
+resolve = install(app, meta, db, runs, active)
 
 if os.path.isdir("dist"):
     app.mount("/", StaticFiles(directory="dist", html=True))

@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import {
+  Trash2,
   Orbit,
   LayoutDashboard,
   Boxes,
@@ -229,6 +230,40 @@ export default function Workspace() {
     pick(v);
     go(0);
   }
+  async function remove(a: { id: string; name: string }) {
+    const path = "apps/" + a.id + "/remove";
+    wait(true);
+    warn("");
+    try {
+      const { count } = await api(path, {});
+      if (
+        !window.confirm(
+          "Remove " +
+            a.name +
+            " (" +
+            a.id.slice(-6) +
+            ") from ChaosPilot?\n\nThis permanently deletes " +
+            count +
+            " saved report" +
+            (count === 1 ? "" : "s") +
+            " and revokes the connector token. Your local application and database stay intact. This cannot be undone.",
+        )
+      )
+        return;
+      await api(path + "?confirm=" + count, {});
+      setApps((old) => old.filter((x) => x.id !== a.id));
+      save((old) => {
+        const next = { ...old };
+        delete next[a.id];
+        return next;
+      });
+      pick((current) => (current === a.id ? "parcel" : current));
+    } catch (e) {
+      warn(e.message);
+    } finally {
+      wait(false);
+    }
+  }
   const app = apps.find((a) => a.id === id);
   return (
     <>
@@ -281,15 +316,28 @@ export default function Workspace() {
           <section>
             <h2>Choose an application</h2>
             {apps.map((a) => (
-              <button className="list" key={a.id} onClick={() => select(a.id)}>
-                {a.name}{" "}
-                <small>
-                  {a.id === "parcel"
-                    ? "Managed evaluation · No installation"
-                    : "Customer staging · " + a.id.slice(-6)}
-                </small>
-                <ArrowRight />
-              </button>
+              <div key={a.id} className="app-entry">
+                <button className="list" onClick={() => select(a.id)}>
+                  {a.name}{" "}
+                  <small>
+                    {a.id === "parcel"
+                      ? "Managed evaluation · No installation"
+                      : "Customer staging · " + a.id.slice(-6)}
+                  </small>
+                  <ArrowRight />
+                </button>
+                {a.id !== "parcel" && (
+                  <button
+                    className="danger"
+                    disabled={busy}
+                    onClick={() => remove(a)}
+                    aria-label={"Remove " + a.name + " " + a.id.slice(-6)}
+                  >
+                    <Trash2 />
+                    Remove
+                  </button>
+                )}
+              </div>
             ))}
           </section>
           <section>

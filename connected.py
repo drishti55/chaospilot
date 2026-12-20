@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from fastapi import HTTPException, Request
 from pydantic import BaseModel, Field, ValidationError
 from typing import Literal
-from sqlalchemy import JSON, Column, String, Table, select
+from sqlalchemy import JSON, Column, String, Table, select, func
 
 
 class Registration(BaseModel):
@@ -40,7 +40,7 @@ class Observation(BaseModel, extra="allow"):
     finding: dict | None = None
 
 
-def install(app, meta, db):
+def install(app, meta, db, runs, active):
     apps = Table(
         "applications",
         meta,
@@ -85,6 +85,37 @@ def install(app, meta, db):
                 ).mappings()
             ]
 
+    @app.post("/api/apps/{uid}/remove")
+    async def remove(req: Request, uid: str, confirm: int | None = None):
+        owner = req.state.owner
+        match = (apps.c.id == uid) & (apps.c.owner == owner)
+        reports = (runs.c.owner == owner) & (
+            runs.c.report["state"]["application"].as_string() == uid
+        )
+        imports = records.c.application == uid
+        with db.begin() as c:
+            if not c.scalar(select(apps.c.id).where(match).with_for_update()):
+                raise HTTPException(404, "This registration is no longer available.")
+            if any(r.state.get("application") == uid for r in active.values()):
+                raise HTTPException(
+                    409,
+                    "Stop the active investigation before removing this application.",
+                )
+            count = c.scalar(
+                select(func.count()).select_from(runs).where(reports)
+            ) + c.scalar(select(func.count()).select_from(records).where(imports))
+            if confirm is None:
+                return {"count": count}
+            if count != confirm:
+                raise HTTPException(
+                    409, "The report count changed. Review the removal again."
+                )
+            c.execute(runs.delete().where(reports))
+            c.execute(records.delete().where(imports))
+            c.execute(apps.delete().where(match))
+        bridge.connections.pop(uid, None)
+        return {"removed": True}
+
     @app.get("/api/apps/{uid}")
     def history(req: Request, uid: str):
         with db.connect() as c:
@@ -120,11 +151,12 @@ def install(app, meta, db):
         uid: str,
         action: Literal["register", "poll", "ack", "active", "result"],
     ):
-        authenticate(req, uid)
         if not 0 < int(req.headers.get("content-length", "0")) <= 32000:
             raise HTTPException(413)
         try:
-            return bridge.exchange(uid, action, await req.json())
+            payload = await req.json()
+            authenticate(req, uid)
+            return bridge.exchange(uid, action, payload)
         except (ValueError, ValidationError):
             raise HTTPException(422, "Invalid connector message")
 
@@ -157,7 +189,6 @@ def install(app, meta, db):
 
     @app.post("/api/apps/{uid}/reports")
     async def publish(req: Request, uid: str):
-        authenticate(req, uid)
         length = req.headers.get("content-length", "0")
         if not length.isdecimal() or len(length) > 6 or not 0 < int(length) <= 256000:
             raise HTTPException(413)
@@ -166,6 +197,7 @@ def install(app, meta, db):
         except ValidationError as exc:
             raise HTTPException(422, "Invalid staging report") from exc
         key = secrets.token_hex(12)
+        authenticate(req, uid)
         with db.begin() as c:
             c.execute(
                 records.insert().values(

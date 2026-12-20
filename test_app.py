@@ -452,3 +452,54 @@ def test_signed_out_planner(monkeypatch, tmp_path):
             "Rejected",
         ]
         assert "get_traces" in client.get(path + "/events").text
+
+
+def test_remove_registration(tmp_path):
+    import api, connected
+    from fastapi.testclient import TestClient
+
+    db = api.create_engine("sqlite:///" + str(tmp_path / "remove.db"))
+    meta = api.MetaData()
+    runs = api.runs.to_metadata(meta)
+    app = api.FastAPI()
+    app.middleware("http")(api.session)
+    active = {}
+    connected.install(app, meta, db, runs, active)
+    meta.create_all(db)
+
+    def client(owner):
+        return TestClient(app, headers={"X-Pilot": "1"}, cookies={"pilot": owner})
+
+    user = client("owner")
+    first, second = [
+        user.post("/api/apps", json={"name": "Gitea"}).json() for _ in range(2)
+    ]
+    uid = first["id"]
+    path = "/api/apps/" + uid + "/remove"
+    with db.begin() as c:
+        c.execute(
+            runs.insert().values(
+                id="r", owner="owner", report={"state": {"application": uid}}
+            )
+        )
+        c.execute(meta.tables["observations"].insert().values(id="o", application=uid))
+    assert client("other").post(path + "?confirm=2").status_code == 404
+    assert user.post("/api/apps/parcel/remove?confirm=0").status_code == 404
+    active["r"] = SimpleNamespace(state={"application": uid})
+    assert user.post(path + "?confirm=2").status_code == 409
+    active.clear()
+    assert user.post(path).json() == {"count": 2}
+    assert user.post(path + "?confirm=0").status_code == 409
+    assert user.post(path + "?confirm=2").json() == {"removed": True}
+    assert user.get("/api/apps").json() == [{"id": second["id"], "name": "Gitea"}]
+    assert (
+        user.post(
+            "/api/apps/" + uid + "/bridge/poll",
+            json={},
+            headers={"Authorization": "Bearer " + first["token"]},
+        ).status_code
+        == 403
+    )
+    with db.connect() as c:
+        for table in [runs, meta.tables["observations"]]:
+            assert not c.execute(table.select()).first()
