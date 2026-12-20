@@ -372,7 +372,7 @@ export function MapView({ t, active, recovery }: any) {
   });
   const edges = links.map((e, i) => {
     const on = active && hit(e),
-      color = on ? "#be5615" : "#7389a6";
+      color = on ? "#be5615" : "#708478";
     return {
       ...e,
       id: String(i),
@@ -445,7 +445,7 @@ export function MapView({ t, active, recovery }: any) {
             nodesConnectable={false}
             onNodeClick={(_, n) => pick(n.id)}
           >
-            <Background color="#ced8e3" />
+            <Background color="#d5ddd4" />
             <Controls showInteractive={false} />
           </ReactFlow>
         </div>
@@ -561,7 +561,7 @@ export function Comparison({ samples, t }: any) {
                         <div
                           style={{
                             width: (100 * r.ms) / max + "%",
-                            background: r.passed ? "#098372" : "#cc651e",
+                            background: r.passed ? "#23764a" : "#cc651e",
                           }}
                         />
                       </div>

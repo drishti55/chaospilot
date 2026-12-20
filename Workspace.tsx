@@ -1,3 +1,4 @@
+import Home from "./Home";
 import WebsiteCheck from "./WebsiteCheck";
 import { useState, useEffect, Children } from "react";
 import {
@@ -161,6 +162,8 @@ const paths = [
   "settings",
 ];
 function route() {
+  if (!location.hash || location.hash === "#/home")
+    return { page: -1, tab: undefined };
   const [slug, tab] = location.hash.slice(2).split("/");
   return { page: Math.max(0, paths.indexOf(slug)), tab };
 }
@@ -373,7 +376,8 @@ export default function Workspace() {
     return () => window.removeEventListener("hashchange", sync);
   }, []);
   useEffect(() => {
-    document.title = pages[page] + " · ChaosPilot";
+    document.title =
+      (page === -1 ? "Resilience testing" : pages[page]) + " · ChaosPilot";
   }, [page]);
   useEffect(() => {
     api("system")
@@ -430,12 +434,13 @@ export default function Workspace() {
     }
   }
   const app = apps.find((a) => a.id === id);
+  if (page === -1) return <Home />;
   return (
     <>
       <aside>
-        <div className="brand">
+        <a className="brand" href="#/home">
           <Orbit /> ChaosPilot
-        </div>
+        </a>
         <nav aria-label="Workspace">
           {pages.map((p, i) => {
             const Icon = icons[i];
