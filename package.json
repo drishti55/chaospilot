@@ -3,15 +3,12 @@
     "build": "tsc --noEmit && vite build"
   },
   "dependencies": {
-    "@tailwindcss/vite": "^4",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "@xyflow/react": "^12",
     "lucide-react": "^0.540",
     "react": "^19",
     "react-dom": "^19",
-    "recharts": "^3",
-    "tailwindcss": "^4",
     "typescript": "^5",
     "vite": "^6"
   }

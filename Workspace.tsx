@@ -1,88 +1,30 @@
-import React, { useState, useEffect } from "react";
-import { ReactFlow, Background, Controls, MarkerType } from "@xyflow/react";
-import { Orbit, Plus, Play, ArrowUpRight } from "lucide-react";
-
-async function request(path = "", body?: object) {
-  const r = await fetch(
-    "/api/apps" + path,
-    body
-      ? {
-          method: "POST",
-          headers: { "X-Pilot": "1", "Content-Type": "application/json" },
-          body: JSON.stringify(body),
-        }
-      : {},
-  );
-  if (!r.ok) throw Error("Could not access application (" + r.status + ")");
-  return r.json();
-}
-function Graph({ t }: { t: any }) {
-  const entries = Object.entries<any>(t.nodes);
-  const nodes = entries.map(([id, n], i) => ({
-    id,
-    position: {
-      x:
-        Math.cos((i * 2 * Math.PI) / entries.length) *
-        Math.max(230, entries.length * 45),
-      y:
-        Math.sin((i * 2 * Math.PI) / entries.length) *
-        Math.max(120, entries.length * 30),
-    },
-    data: {
-      label: (
-        <>
-          <b>{id}</b>
-          <p>{n.health}</p>
-        </>
-      ),
-    },
-    style: {
-      background: "#222338",
-      color: "white",
-      border: "1px solid #8274cb",
-      borderRadius: 10,
-    },
-  }));
-  const edges = t.edges.map((e: any, i: number) => ({
-    ...e,
-    id: String(i),
-    label: e.kind,
-    markerEnd: { type: MarkerType.ArrowClosed },
-    style: {
-      stroke: e.kind.startsWith("observed") ? "#47e3c0" : "#aea4ed",
-      strokeWidth: 2,
-      strokeDasharray: e.kind === "inferred" ? "5 5" : undefined,
-    },
-  }));
-  return (
-    <>
-      <div style={{ height: 310 }}>
-        <ReactFlow
-          nodes={nodes}
-          edges={edges.filter(
-            (e: any, i: number) =>
-              !edges
-                .slice(i + 1)
-                .some(
-                  (z: any) => z.source === e.source && z.target === e.target,
-                ),
-          )}
-          fitView
-          nodesConnectable={false}
-          colorMode="dark"
-        >
-          <Background />
-          <Controls />
-        </ReactFlow>
-      </div>
-      {edges.map((e: any) => (
-        <p key={e.id}>
-          {e.source} → {e.target} · {e.kind}
-        </p>
-      ))}
-    </>
-  );
-}
+import { useState, useEffect } from "react";
+import {
+  Orbit,
+  LayoutDashboard,
+  Boxes,
+  ListChecks,
+  Activity,
+  Wrench,
+  History,
+  Settings,
+  ArrowRight,
+  Copy,
+  ChevronUp,
+  ChevronDown,
+  Square,
+} from "lucide-react";
+import {
+  catalog,
+  goals,
+  MapView,
+  Scope,
+  Routes,
+  Result,
+  Technical,
+  score,
+  name,
+} from "./Evidence";
 async function api(path: string, body?: object) {
   const r = await fetch(
     "/api/" + path,
@@ -104,743 +46,1071 @@ async function api(path: string, body?: object) {
   }
   return r.json();
 }
-function Measurement({ label, m }: any) {
-  if (!m) return null;
+const pages = [
+  "Overview",
+  "Applications",
+  "Test planner",
+  "Investigations",
+  "Findings and fixes",
+  "History",
+  "Settings",
+];
+const icons = [
+  LayoutDashboard,
+  Boxes,
+  ListChecks,
+  Activity,
+  Wrench,
+  History,
+  Settings,
+];
+function CopyLine({ value, secret = false }: any) {
+  const [state, set] = useState("");
   return (
-    <div className="reading">
-      <b>{label}</b>
-      <span
-        className={!m.valid ? "pending" : m.passed === m.total ? "ok" : "bad"}
+    <div className="line">
+      {!secret && <code>{value}</code>}
+      <button
+        onClick={async () => {
+          try {
+            await navigator.clipboard.writeText(value);
+            set("Copied");
+            setTimeout(() => set(""), 1600);
+          } catch {
+            set("Allow clipboard access");
+          }
+        }}
       >
-        {!m.valid ? "Inconclusive" : m.passed + " / " + m.total + " passed"}
-      </span>
-      <p>
-        {m.rows
-          .map(
-            (x: any) =>
-              (x.status ?? x.error ?? "No response") + " · " + x.ms + " ms",
-          )
-          .join("   /   ")}
-      </p>
+        <Copy />
+        {state || (secret ? "Copy connector token" : "Copy")}
+      </button>
     </div>
   );
 }
-function Investigation({ id }: { id: string }) {
+function Setup({ id, token, online }: any) {
+  const url = location.origin + "/api/apps/" + id;
+  const [step, next] = useState(0);
+  const steps = ["Save access", "Install", "Review", "Connect"];
+  return (
+    <section>
+      <h2>Connect your staging environment</h2>
+      <p>
+        Use a separate test copy. A real outage on a production route could
+        interrupt customers. Ask your engineer to run the connector on the
+        Docker host. It polls outwards for approved tests and returns
+        measurements. The dashboard cannot send shell commands or read source
+        files.
+      </p>
+      <div className="row">
+        {steps.map((x, i) => (
+          <button
+            key={x}
+            className={i === step ? "chosen" : ""}
+            onClick={() => next(i)}
+          >
+            {i + 1}　{x}
+          </button>
+        ))}
+      </div>
+      {step === 0 && (
+        <>
+          <p>
+            Store this token in a password manager before leaving or refreshing.
+            You’ll need it to reconnect.
+          </p>
+          {token ? (
+            <CopyLine value={token} secret />
+          ) : (
+            <p>
+              Use your saved token. If lost, register a new application and use
+              its new ID.
+            </p>
+          )}
+          <small>Application ID</small>
+          <CopyLine value={id} />
+          {location.origin === "http://127.0.0.1:8090" && (
+            <details>
+              <summary>Using the bundled Gitea demo?</summary>
+              <p>
+                With Docker Desktop running, use the project directory. This
+                shares the public version path with the local dashboard and
+                model. Paste your saved token when prompted and confirm
+                gitea-demo. Leave the terminal open.
+              </p>
+              <CopyLine value={"bash gitea-demo/demo.sh " + id + " local"} />
+            </details>
+          )}
+        </>
+      )}
+      {step === 1 && (
+        <>
+          <p>
+            Use Bash, Python 3.11+ and Docker Compose in a fresh folder. Inspect
+            the download first.
+          </p>
+          <a href="/api/connector.zip">Download connector ↓</a>
+          {[
+            "unzip chaospilot.zip -d chaospilot",
+            "cd chaospilot",
+            "python3 -m venv .venv",
+            "source .venv/bin/activate",
+            "python -m pip install -r requirements.txt",
+          ].map((v) => (
+            <CopyLine key={v} value={v} />
+          ))}
+        </>
+      )}
+      {step === 2 && (
+        <>
+          <p>
+            Replace the path with your test deployment’s Compose file. Choose a
+            safe read-only route and review staging.json and pilot.override.yaml
+            before running the printed Docker Compose command. Keep this
+            terminal open.
+          </p>
+          <CopyLine
+            value={
+              "export RELAY_TOKEN=\"$(python -c 'import secrets; print(secrets.token_urlsafe(40))')\""
+            }
+          />
+          <CopyLine value="python -m connector.setup /absolute/path/to/compose.yaml" />
+        </>
+      )}
+      {step === 3 && (
+        <>
+          <p>
+            Paste the saved token at the hidden prompt. Confirm the local
+            project name after reviewing scope. Service names, timing limits and
+            measurements go to the dashboard and hosted model. Add --share-paths
+            only for reviewed public paths. Logs and response bodies stay local.
+          </p>
+          <CopyLine
+            value={
+              'read -rsp "Connector token: " PILOT_TOKEN; echo; export PILOT_TOKEN'
+            }
+          />
+          <CopyLine
+            value={
+              "python -m connector /absolute/path/to/compose.yaml staging.json --overlay pilot.override.yaml --connect " +
+              url
+            }
+          />
+          <p>
+            Keep this terminal running. Reconnect after an hour or a deployment
+            change. If offline, check the token and application ID, then restart
+            the worker.
+          </p>
+        </>
+      )}
+      <header>
+        <b>{online ? "Connected" : "Waiting for connector"}</b>
+        {step < 3 && (
+          <button className="primary" onClick={() => next(step + 1)}>
+            Next <ArrowRight />
+          </button>
+        )}
+      </header>
+    </section>
+  );
+}
+export default function Workspace() {
+  const [apps, setApps] = useState([{ id: "parcel", name: "ParcelFlow" }]),
+    [id, pick] = useState("parcel"),
+    [page, go] = useState(0),
+    [keys, save] = useState({}),
+    [error, warn] = useState(""),
+    [busy, wait] = useState(false);
+  useEffect(() => {
+    api("system")
+      .then(() => api("apps"))
+      .then((a) => setApps((old) => [old[0], ...a]))
+      .catch((e) => warn(e.message));
+  }, []);
+  function select(v: string) {
+    pick(v);
+    go(0);
+  }
+  const app = apps.find((a) => a.id === id);
+  return (
+    <>
+      <aside>
+        <div className="brand">
+          <Orbit /> ChaosPilot
+        </div>
+        <nav>
+          {pages.map((p, i) => {
+            const Icon = icons[i];
+            return (
+              <button
+                key={p}
+                aria-current={page === i ? "page" : undefined}
+                onClick={() => go(i)}
+              >
+                <Icon />
+                {p}
+              </button>
+            );
+          })}
+        </nav>
+        <footer>
+          <a
+            href="https://github.com/drishti55/chaospilot"
+            target="_blank"
+            rel="noreferrer"
+          >
+            Project source ↗
+          </a>
+        </footer>
+      </aside>
+      <main>
+        <div className="top">
+          <button onClick={() => go(0)}>Workspace</button> / {pages[page]}{" "}
+          <select
+            aria-label="Application"
+            value={id}
+            onChange={(e) => select(e.target.value)}
+          >
+            {apps.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.name} · {a.id === "parcel" ? "Evaluation" : "Staging"}
+              </option>
+            ))}
+          </select>
+        </div>
+        {error && <p role="alert">{error} · Reload to retry</p>}
+        <Desk key={id} app={app} page={page} go={go} token={keys[id]}>
+          <section>
+            <h2>Choose an application</h2>
+            {apps.map((a) => (
+              <button className="list" key={a.id} onClick={() => select(a.id)}>
+                {a.name}{" "}
+                <small>
+                  {a.id === "parcel"
+                    ? "Managed evaluation · No installation"
+                    : "Customer staging · " + a.id.slice(-6)}
+                </small>
+                <ArrowRight />
+              </button>
+            ))}
+          </section>
+          <section>
+            <h2>Connect an application</h2>
+            <p>
+              Register a dedicated Docker Compose test deployment. You’ll need
+              an engineer with access to the staging host.
+            </p>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const label = String(
+                  new FormData(e.currentTarget).get("name"),
+                ).trim();
+                if (!label || busy) return;
+                wait(true);
+                try {
+                  const k = await api("apps", { name: label });
+                  save({ ...keys, [k.id]: k.token });
+                  setApps([...apps, { name: label, id: k.id }]);
+                  pick(k.id);
+                  warn("");
+                } catch (e) {
+                  warn(e.message);
+                } finally {
+                  wait(false);
+                }
+              }}
+            >
+              <input
+                required
+                maxLength={80}
+                placeholder="Application name"
+                aria-label="Application name"
+                name="name"
+              />
+              <button className="primary" disabled={busy}>
+                Register application
+              </button>
+            </form>
+          </section>
+        </Desk>
+      </main>
+    </>
+  );
+}
+function Elapsed({ run }: any) {
+  const [, tick] = useState(0);
+  useEffect(() => {
+    if (run.state.status !== "Running") return;
+    const timer = setInterval(() => tick((x) => x + 1), 1000);
+    return () => clearInterval(timer);
+  }, [run.state.status]);
+  let wait = 0,
+    from = null;
+  const end =
+    run.state.status === "Running" && run.state.started
+      ? Math.max(0, Date.now() / 1000 - run.state.started)
+      : run.events.at(-1)?.time || 0;
+  for (const e of run.events) {
+    if (e.label === "Approval required") from = e.time;
+    if (e.label === "Human decision" && from != null) {
+      wait += e.time - from;
+      from = null;
+    }
+  }
+  if (from != null) wait += Math.max(0, end - from);
+  return (
+    <small>
+      {Math.round(Math.max(0, end - wait))}s processing · {Math.round(wait)}s
+      awaiting decisions
+    </small>
+  );
+}
+function Desk({ app, page, go, token, children }: any) {
+  const { id } = app,
+    managed = id === "parcel",
+    path = "runs?application=" + id;
   const [system, setSystem] = useState<any>(),
     [history, setHistory] = useState<any[]>([]),
     [run, setRun] = useState<any>(),
-    [objective, setObjective] = useState("availability"),
+    [latest, setLatest] = useState<any>(),
+    [imports, setImports] = useState<any[]>([]),
+    [objective, goal] = useState("availability"),
+    [memory, remember] = useState(false),
+    [mode, choose] = useState("guided"),
+    [tests, set] = useState<string[]>([]),
     [err, warn] = useState(""),
-    [busy, setBusy] = useState(true),
-    [connection, setConnection] = useState("");
+    [busy, wait] = useState(true),
+    [connection, message] = useState("");
   const s = run?.state || {},
     pending = run?.pending,
     running = s.status === "Running",
-    managed = id === "parcel",
-    t = s.topology || system?.topology;
-  const path = "runs?application=" + id;
-  async function action(fn: () => Promise<void>) {
-    setBusy(true);
+    t = system?.topology,
+    online = system?.online,
+    top = s.topology || t;
+  const list = t?.faults || [],
+    selected = tests.filter((f) => list.includes(f)),
+    results = s.results || [],
+    q = s.queue || [],
+    current = q[results.length];
+  async function act(fn: () => Promise<void>) {
+    wait(true);
     warn("");
     try {
       await fn();
     } catch (e) {
-      warn((e as Error).message);
+      warn(e.message);
     } finally {
-      setBusy(false);
+      wait(false);
     }
   }
-  async function load() {
-    const list = await api(path);
-    setHistory(list);
-    if (list.length) setRun(await api("runs/" + list[0].id));
+  async function refresh() {
+    const l = await api(path);
+    setHistory(l);
+    if (l.length) {
+      const r = await api("runs/" + l[0].id);
+      setRun(r);
+      setLatest(r);
+    }
   }
   useEffect(() => {
     let live = true;
     const check = () =>
       api("apps/" + id + "/status")
-        .then((x) => {
-          if (live) setSystem(x);
+        .then((v) => {
+          if (live) setSystem(v);
         })
         .catch(() => {
-          if (live) setSystem({ online: false });
+          if (live) setSystem({ online: false, error: true });
         });
     check();
-    const timer = setInterval(check, 10000);
-    action(load);
+    const timer = setInterval(check, 6000);
+    act(refresh);
     return () => {
       live = false;
       clearInterval(timer);
     };
-  }, [id]);
+  }, []);
+  useEffect(() => {
+    if (page === 5 && !managed)
+      api("apps/" + id)
+        .then(setImports)
+        .catch((e) => warn(e.message));
+  }, [page]);
   useEffect(() => {
     if (!running) return;
     const es = new EventSource("/api/runs/" + run.id + "/events");
     es.onmessage = (e) => {
-      const next = JSON.parse(e.data);
-      setConnection("");
-      setRun(next);
-      if (next.state.status !== "Running") {
+      const r = JSON.parse(e.data);
+      message("");
+      setRun(r);
+      setLatest(r);
+      if (r.state.status !== "Running") {
         es.close();
         api(path)
           .then(setHistory)
           .catch((e) => warn(e.message));
       }
     };
-    es.onerror = () => setConnection("Live stream interrupted. Reconnecting…");
+    es.onerror = () => message("Live updates interrupted. Reconnecting…");
     return () => es.close();
   }, [run?.id, running]);
-  const decide = (approve: boolean) =>
-    action(async () => {
+  function start(index?: number) {
+    act(async () => {
+      const replay = index != null;
+      const job = await api(
+        path +
+          "&objective=" +
+          objective +
+          (replay
+            ? "&replay=" + run.id + (index >= 0 ? "&item=" + index : "")
+            : ""),
+        replay ? { memory: false } : { mode, memory, tests: selected },
+      );
+      go(3);
+      const r = await api("runs/" + job.id);
+      setRun(r);
+      setLatest(r);
+      setHistory(await api(path));
+    });
+  }
+  function decide(approve: boolean, skip = false) {
+    act(async () => {
       await api("runs/" + run.id + "/decision", {
-        approve,
         token: pending.token,
+        approve,
+        skip,
       });
       setRun(await api("runs/" + run.id));
     });
-  const start = () =>
-    action(async () => {
-      const job = await api(path + "&objective=" + objective, {});
-      setRun(await api("runs/" + job.id));
-    });
-  const stop = () =>
-    action(async () => {
-      setRun(await api("runs/" + run.id + "/stop", {}));
-      setHistory(await api(path));
-    });
-  const last = run?.events.at(-1)?.label;
-  const waiting = last?.includes("retrying")
-    ? last
-    : pending
-      ? "Your approval is required"
-      : s.applied
-        ? "Replaying the same fault"
-        : s.experiment
-          ? "Reviewing evidence"
-          : s.experiment_approved
-            ? "Measuring the fault and recovery"
-            : s.baseline
-              ? "Comparing possible failures"
-              : "Measuring normal behavior";
-  return (
-    <>
-      <section className="control">
-        <div className="spread">
-          <b className={system?.online ? "ok" : "pending"}>
-            {system?.online
-              ? "● Connected"
-              : system
-                ? "○ Offline"
-                : "Checking connection…"}
-          </b>
-          <small>
-            {managed ? "MANAGED TEST ENVIRONMENT" : "CUSTOMER STAGING"}
-          </small>
-        </div>
-        <p>
-          {system?.topology?.workload ||
-            "Start the local connector to enable investigations."}
-        </p>
-        <div className="spread">
-          <label>
-            Investigate{" "}
-            <select
-              aria-label="Objective"
-              value={objective}
-              disabled={running || busy}
-              onChange={(e) => setObjective(e.target.value)}
-            >
-              <option value="availability">Availability</option>
-              <option value="latency">Response time</option>
-              <option value="correctness">Response correctness</option>
-            </select>
-          </label>
-          {running ? (
-            <button className="danger" disabled={busy} onClick={stop}>
-              Stop investigation
-            </button>
-          ) : (
-            <button
-              className="primary"
-              disabled={busy || !system?.online}
-              onClick={start}
-            >
-              <Play size={16} />
-              Start investigation
-            </button>
-          )}
-        </div>
-        {t && (
-          <details>
-            <summary>
-              Service topology · {Object.keys(t.nodes).join(" / ")}
-            </summary>
-            <Graph t={t} />
-          </details>
-        )}
-      </section>
-      {busy && <progress aria-label="Loading" />}
-      {err && (
-        <div role="alert">
-          {err}
-          <button onClick={() => action(load)}>Retry loading</button>
-        </div>
+  }
+  const rows = (limit: number) => (
+    <section>
+      <header>
+        <h2>
+          {limit === 3 ? "Recent investigations" : "Investigation history"}
+        </h2>
+        {limit === 3 && <button onClick={() => go(5)}>View all →</button>}
+      </header>
+      {!history.length && (
+        <p>No saved investigations in this browser for {app.name}.</p>
       )}
-      {connection && <p role="alert">{connection}</p>}
-      {history.length > 0 && (
-        <label>
-          Investigation history　
-          <select
-            aria-label="Investigation history"
-            disabled={busy || running}
-            value={run?.id || ""}
-            onChange={(e) => {
-              const target = e.target.value;
-              action(async () => setRun(await api("runs/" + target)));
-            }}
-          >
-            {running && !history.some((h) => h.id === run.id) && (
-              <option value={run.id}>Live investigation</option>
-            )}
-            {history.map((h) => (
-              <option key={h.id} value={h.id}>
-                {h.created} · {h.status} · {h.id.slice(0, 6)}
-              </option>
+      {history.slice(0, limit).map((h) => (
+        <button
+          key={h.id}
+          className="list"
+          disabled={busy || (running && h.id !== run.id)}
+          onClick={() =>
+            act(async () => {
+              setRun(await api("runs/" + h.id));
+              go(3);
+            })
+          }
+        >
+          <span>
+            <b>{goals[h.summary?.objective]?.[0] || "Investigation"}</b>
+            <small>{h.created}</small>
+          </span>
+          <span>
+            {h.summary?.queue?.map((x) => (
+              <small key={x.fault}>
+                {name(x.fault)} · {x.status} {x.outcome}{" "}
+                {x.recovery != null &&
+                  (x.recovery ? " · Recovered" : " · Recovery failed")}{" "}
+                {x.verdict ||
+                  (x.status === "Completed" ? " · Repair unverified" : "")}
+              </small>
             ))}
-          </select>
-        </label>
-      )}
-      {!run && !busy && !err && (
-        <p>
-          No investigations yet. Choose what matters most and start with a
-          normal workload.
-        </p>
-      )}
-      {run && (
-        <section className="journey">
-          <div className="spread">
-            <small>
-              {s.objective} · {run.id.slice(0, 8)}
-            </small>
-            <b role="status">{running ? waiting : s.status}</b>
+          </span>
+          {h.status}
+          <ArrowRight />
+        </button>
+      ))}
+    </section>
+  );
+  const planner = (
+    <button
+      className="primary"
+      onClick={() => go(running ? 3 : online ? 2 : 1)}
+    >
+      {running
+        ? "View investigation"
+        : online
+          ? "Plan a test"
+          : "Connect staging"}{" "}
+      <ArrowRight />
+    </button>
+  );
+  const last = latest?.state,
+    proposal = pending?.proposal,
+    repair = pending?.kind === "repair";
+  const finding =
+    last?.results
+      ?.slice()
+      .reverse()
+      .find((x) => x.finding) || last;
+  const complete = results.length && results.length === q.length;
+  const report = (r, i) => (
+    <Result
+      key={i}
+      findingsFirst={page === 4}
+      s={{ ...r, prior_rows: s.prior_rows }}
+      t={top}
+      replay={
+        !managed &&
+        online &&
+        !running &&
+        !busy &&
+        s.status === "Completed" &&
+        r.experiment &&
+        r.recovery?.valid &&
+        r.recovery.passed === r.recovery.total
+          ? () => start(i)
+          : null
+      }
+    />
+  );
+  return (
+    <div className="content">
+      <header>
+        <div>
+          <small>
+            {app.name}　/　{managed ? "Managed evaluation" : "Customer staging"}
+            　{" "}
+            <strong className={online ? "good" : "warn"}>
+              {!system
+                ? "Checking…"
+                : online
+                  ? "● Connected"
+                  : system.error
+                    ? "Status unavailable"
+                    : "Offline"}
+            </strong>
+          </small>
+          <h1>{page === 0 ? app.name : pages[page]}</h1>
+        </div>
+        {page === 0 && planner}
+        {running && (
+          <div className="row">
+            {page !== 3 && (
+              <button onClick={() => go(3)}>
+                {pending ? "Review decision" : "View live run"}
+              </button>
+            )}
+            <button
+              disabled={busy}
+              className="danger"
+              onClick={() =>
+                act(async () => {
+                  const r = await api("runs/" + run.id + "/stop", {});
+                  setRun(r);
+                  setLatest(r);
+                  setHistory(await api(path));
+                })
+              }
+            >
+              <Square /> Stop investigation
+            </button>
           </div>
-          {s.error && (
-            <p role="alert">
-              {s.error}. Check connection and provider availability, then start
-              a new investigation.
-            </p>
+        )}
+      </header>
+      {busy && <progress aria-label="Loading" />}
+      {(err || connection) && (
+        <section role="alert">
+          {err || connection}{" "}
+          <button onClick={() => act(refresh)}>Retry</button>
+        </section>
+      )}
+      {!online && system && page !== 1 && (
+        <section>
+          <p>
+            {managed
+              ? "Evaluation services are unavailable. Retrying automatically."
+              : "No active connector. Restart the worker on the staging host and keep its terminal open."}
+          </p>
+          <button onClick={() => go(1)}>Connection setup</button>
+        </section>
+      )}
+      {page === 0 && (
+        <>
+          <section className="overview">
+            <div>
+              <small>Normal checks · latest run</small>
+              <b>{score(last?.baseline)}</b>
+            </div>
+            <div>
+              <small>Discovered services</small>
+              <b>{t ? Object.keys(t.nodes).length : "Not measured"}</b>
+            </div>
+            <div>
+              <small>
+                {managed ? "Environment" : "Last connector contact"}
+              </small>
+              <b>
+                {managed
+                  ? "Isolated run"
+                  : system?.last_seen
+                    ? new Date(system.last_seen * 1000).toLocaleString()
+                    : "Not recorded"}
+              </b>
+            </div>
+          </section>
+          {finding?.outcome && (
+            <section>
+              <header>
+                <h2>{finding.verification?.verdict || finding.outcome}</h2>
+                <button
+                  onClick={() => {
+                    setRun(latest);
+                    go(4);
+                  }}
+                >
+                  Open findings →
+                </button>
+              </header>
+              {finding.finding?.evidence}
+            </section>
           )}
-          <ol>
-            <li>
-              <h3>Normal behavior</h3>
-              <Measurement label="Baseline" m={s.baseline} />
-              {s.status === "Baseline failed" && (
-                <p>
-                  Normal checks did not pass or the relay saw no traffic. No
-                  fault was applied.
+          {t && (
+            <MapView
+              t={t}
+              active={current?.status === "Running"}
+              recovery={last?.recovery}
+            />
+          )}
+          {rows(3)}
+        </>
+      )}
+      {page === 1 && (
+        <>
+          {!managed && <Setup id={id} token={token} online={online} />}
+          {children}
+        </>
+      )}
+      {page === 2 && t && (
+        <>
+          <section>
+            <h2>1　What matters most?</h2>
+            <div className="grid">
+              {Object.entries(goals).map(([k, v]) => (
+                <button
+                  key={k}
+                  className={objective === k ? "chosen" : ""}
+                  aria-pressed={objective === k}
+                  onClick={() => goal(k)}
+                >
+                  <b>{v[0]}</b>
+                  <small>{v[1]}</small>
+                </button>
+              ))}
+            </div>
+            <p>
+              Every test also checks recovery. Correctness covers only the
+              configured assertions.
+            </p>
+            <Routes t={t} />
+          </section>
+          <section>
+            <h2>2　Choose your tests</h2>
+            <div className="row">
+              {["guided", "custom"].map((k) => (
+                <button
+                  key={k}
+                  aria-pressed={mode === k}
+                  className={mode === k ? "chosen" : ""}
+                  onClick={() => choose(k)}
+                >
+                  {k === "guided" ? "AI-guided" : "Custom order"}
+                </button>
+              ))}
+            </div>
+            <p>
+              {mode === "guided"
+                ? "Leave all unchecked for one AI recommendation, or select tests for AI to prioritize after measuring normal behavior."
+                : "Choose tests in the order you want. AI will explain the predictions and analyze results."}{" "}
+              Each test requires your approval.
+            </p>
+            <header>
+              <b>Target · {t.target}</b>
+              <button
+                onClick={() => set(selected.length === list.length ? [] : list)}
+              >
+                {selected.length === list.length
+                  ? "Clear selection"
+                  : "Select all available tests"}
+              </button>
+            </header>
+            {!list.length && (
+              <p>No permitted tests. Review the connector policy.</p>
+            )}
+            <div className="grid">
+              {list.map((f) => {
+                const Icon = catalog[f][3];
+                return (
+                  <label
+                    key={f}
+                    className={selected.includes(f) ? "chosen" : ""}
+                  >
+                    <b>
+                      <Icon />
+                      {name(f)}
+                      <input
+                        type="checkbox"
+                        checked={selected.includes(f)}
+                        onChange={() =>
+                          set(
+                            selected.includes(f)
+                              ? selected.filter((v) => v !== f)
+                              : [...selected, f],
+                          )
+                        }
+                      />
+                    </b>
+                    <Scope t={t} f={f} />
+                  </label>
+                );
+              })}
+            </div>
+            {selected.map((f, i) => (
+              <div className="line" key={f}>
+                {i + 1}　{name(f)}
+                {mode === "custom" && (
+                  <span>
+                    {[-1, 1].map((d) => (
+                      <button
+                        key={d}
+                        aria-label={
+                          (d < 0 ? "Move up " : "Move down ") + name(f)
+                        }
+                        disabled={!selected[i + d]}
+                        onClick={() => {
+                          const copy = [...selected];
+                          copy.splice(i + d, 0, ...copy.splice(i, 1));
+                          set(copy);
+                        }}
+                      >
+                        {d < 0 ? <ChevronUp /> : <ChevronDown />}
+                      </button>
+                    ))}
+                  </span>
+                )}
+              </div>
+            ))}
+          </section>
+          <section>
+            <h2>3　Choose what AI can use</h2>
+            <label>
+              <input
+                type="checkbox"
+                checked={memory}
+                onChange={(e) => remember(e.target.checked)}
+              />{" "}
+              Use previous investigation findings
+            </label>
+            <p>
+              {memory
+                ? "Up to three matching reports can guide planning. New measurements are still required."
+                : "Start fresh. Reports stay saved and available for review."}
+            </p>
+            <header>
+              <button onClick={() => go(5)}>
+                View previous investigations
+              </button>
+              <button
+                className="primary"
+                disabled={
+                  !online ||
+                  busy ||
+                  running ||
+                  !list.length ||
+                  (mode === "custom" && !selected.length)
+                }
+                onClick={() => start()}
+              >
+                Start investigation <ArrowRight />
+              </button>
+            </header>
+          </section>
+        </>
+      )}
+      {page === 5 && (
+        <>
+          {rows(50)}
+          {imports.map((h) => (
+            <div key={h.id}>
+              <h2>
+                Imported report · {h.created} · {h.data.verdict}
+              </h2>
+              <Result
+                s={h.data}
+                t={{
+                  ...h.data.topology,
+                  scope: "import",
+                  routes: h.data.topology.probes.map(
+                    (p) => p.method + " " + p.path,
+                  ),
+                  budgets: h.data.topology.probes.map((p) => p.max_ms),
+                }}
+              />
+              <details className="panel">
+                <summary>Imported technical details</summary>
+                <pre>
+                  {JSON.stringify(
+                    {
+                      usage: h.data.usage,
+                      tools: h.data.tools,
+                      plan: h.data.plan,
+                    },
+                    null,
+                    2,
+                  )}
+                </pre>
+              </details>
+            </div>
+          ))}
+          <a href="https://github.com/drishti55/chaospilot/blob/36d90c5/case-study/RESULTS.md">
+            Recorded case study · Flask and MongoDB ↗
+          </a>
+        </>
+      )}
+      {page === 6 && (
+        <section>
+          <h2>Workspace settings</h2>
+          <label>
+            <input
+              type="checkbox"
+              checked={memory}
+              onChange={(e) => remember(e.target.checked)}
+            />{" "}
+            Use previous investigation findings for the next plan
+          </label>
+          <p>
+            Reports belong to this browser session. History use starts off for
+            each new workspace. Change it in the planner.
+          </p>
+          <p>
+            One active run per session · 10 minutes including approvals · 20
+            model requests maximum. Staging connections expire after one hour.
+          </p>
+          <button onClick={() => go(1)}>Manage applications</button>
+        </section>
+      )}
+      {(page === 3 || page === 4) &&
+        (!run ? (
+          <section>
+            <p>Start an investigation to collect evidence.</p>
+            {planner}
+          </section>
+        ) : (
+          <>
+            <section>
+              <header>
+                <div role="status">
+                  <small>
+                    {goals[s.objective]?.[0]} · {s.status}
+                  </small>
+                  <h2>
+                    {pending
+                      ? "Waiting for your approval"
+                      : running
+                        ? s.phase || "Starting…"
+                        : s.status === "Paused"
+                          ? s.phase
+                          : s.status}
+                  </h2>
+                  <Elapsed run={run} />
+                </div>
+                {!running && (
+                  <a href={"/api/runs/" + run.id} download="investigation.json">
+                    Export JSON ↓
+                  </a>
+                )}
+              </header>
+              {s.cleanup_notice && <p role="alert">{s.cleanup_notice}</p>}
+              {s.error && (
+                <p role="alert">
+                  {s.error} · Review technical details and check the connector
+                  before retrying.
                 </p>
               )}
-            </li>
-            {s.plan && (
-              <li>
-                <h3>What could go wrong?</h3>
-                <p>{s.plan.hypothesis}</p>
-                <b>
-                  Selected experiment · {s.plan.effect} on {s.topology.target}
-                </b>
-                <p>{s.plan.reason}</p>
+              <ol className="steps">
+                {[
+                  "Normal checks",
+                  "Plan",
+                  "Decision",
+                  "Test",
+                  "Recovery",
+                  "Analysis",
+                ].map((label, i) => {
+                  const done = [
+                    s.baseline,
+                    s.plan,
+                    s.experiment_approved || s.decision,
+                    s.experiment,
+                    s.recovery,
+                    s.finding,
+                  ];
+                  const next = done.findIndex((v) => !v);
+                  return (
+                    <li
+                      key={label}
+                      className={
+                        done[i] ? "done" : running && next === i ? "now" : ""
+                      }
+                    >
+                      {done[i] ? "✓ " : i + 1 + " "}
+                      {label}
+                    </li>
+                  );
+                })}
+              </ol>
+              {q.length > 0 && (
+                <small>
+                  {results.length} of {q.length} reviewed ·{" "}
+                  {s.mode === "custom" ? "Custom order" : "AI-guided"}
+                </small>
+              )}
+              {q.map((x, i) => (
+                <div className="line" key={i}>
+                  <b>
+                    {i + 1}　{name(x.fault)}
+                  </b>
+                  {x.outcome} {x.status} {x.repair && " · Repair " + x.repair}
+                </div>
+              ))}
+              {s.memory && (
                 <details>
-                  <summary>Compare hypotheses and scores</summary>
-                  {s.ranking.map((x: any) => (
-                    <article key={x.fault}>
-                      <b>
-                        {x.fault} · {x.score}
-                      </b>
-                      <p>{x.hypothesis}</p>Gain {x.gain} + impact {x.impact} +
-                      uncertainty {x.uncertainty} − cost {x.cost} − risk{" "}
-                      {x.risk}
-                    </article>
-                  ))}
+                  <summary>
+                    Previous findings shared for planning ·{" "}
+                    {s.previous?.length || 0}
+                  </summary>
+                  {s.previous?.length
+                    ? s.previous.map((x, i) => (
+                        <p key={i}>
+                          {name(x.fault)} · {x.cause}
+                        </p>
+                      ))
+                    : "No matching findings retrieved."}
                 </details>
-                {pending?.kind === "experiment" && (
-                  <div className="consent">
-                    <b>Approve one experiment?</b>
-                    <p>
-                      {managed
-                        ? "Only this disposable run is affected. Two repeated lookups after warm-up."
-                        : "All traffic on the authorized staging relay may be affected for up to eight seconds."}
-                    </p>
-                    <div className="spread">
-                      <button
-                        disabled={busy}
-                        className="primary"
-                        onClick={() => decide(true)}
-                      >
-                        Approve experiment
-                      </button>
-                      <button disabled={busy} onClick={() => decide(false)}>
-                        Reject
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </li>
+              )}
+              {page === 3 && (
+                <details>
+                  <summary>Full investigation timeline</summary>
+                  {run.events
+                    .filter(
+                      (e) =>
+                        !e.call_number && !e.parameters && !e.result && !e.job,
+                    )
+                    .map((e, i) => (
+                      <small key={i}>
+                        {e.time}s　{e.label}
+                      </small>
+                    ))}
+                </details>
+              )}
+            </section>
+            {pending && results.length > 0 && (
+              <p>
+                Review the previous results below before deciding on the next
+                test.
+              </p>
             )}
-            {s.experiment && (
-              <li>
-                <h3>What happened?</h3>
-                <Measurement label="During fault" m={s.experiment} />
-                <Measurement label="After cleanup" m={s.recovery} />
-                <b>
-                  {s.replay_of ? "Compared to previous test · " : ""}
-                  {s.outcome}
-                </b>
-                {s.replay_of && (
-                  <p>
-                    Compared with {s.replay_of.slice(0, 8)}. Any deployment was
-                    external and has not been independently confirmed.
-                  </p>
-                )}
-              </li>
-            )}
-            {s.finding && (
-              <li>
-                <h3>Likely cause</h3>
-                <p>{s.finding.cause}</p>
-                <p>{s.finding.evidence}</p>
-                <p>Uncertainty · {s.finding.uncertainty}</p>
-                <h3>Recommended change</h3>
-                <p>{s.finding.recommendation}</p>
-                {s.supported ? (
+            {pending && (
+              <section
+                className="approval"
+                role="region"
+                aria-label="Decision required"
+              >
+                <small>
+                  {app.name} · {managed ? "Managed evaluation" : "Staging"} ·{" "}
+                  {top.target}
+                </small>
+                <h2>
+                  {repair ? "Try a temporary ETA cache?" : name(proposal.fault)}
+                </h2>
+                {repair ? (
                   <>
+                    {" "}
+                    <Scope t={top} f={s.plan.fault} />
                     <p>
-                      Proposed scope · cache successful carrier estimates for 30
-                      seconds. A warm response can be stale. Cold lookups remain
-                      exposed.
-                    </p>
-                    {pending?.kind === "repair" && (
-                      <div className="consent">
-                        <b>
-                          Enable the cache temporarily and repeat this test
-                          once?
-                        </b>
-                        <div className="spread">
-                          <button
-                            className="primary"
-                            disabled={busy}
-                            onClick={() => decide(true)}
-                          >
-                            Approve repair
-                          </button>
-                          <button disabled={busy} onClick={() => decide(false)}>
-                            Reject
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                    <p>
-                      {s.applied
-                        ? "Applied to disposable copy" +
-                          (!running ? " · reset after run" : "")
-                        : s.repair_approved
-                          ? "Approved · application not confirmed"
-                          : "Proposed only"}
+                      Store successful carrier estimates for 30 seconds in this
+                      run and replay {name(s.plan.fault)} once. Cold reads can
+                      still fail and estimates can be stale. The cache is
+                      discarded after this test.
                     </p>
                   </>
                 ) : (
                   <>
+                    <Scope t={top} f={proposal.fault} />
+                    <h3>
+                      {s.replay_of
+                        ? "Original test"
+                        : s.ranking?.[0]?.fault === proposal.fault
+                          ? "AI recommendation"
+                          : "Selected test"}{" "}
+                      · Prediction only
+                    </h3>
                     <p>
-                      Manual review only. No automatic change applied. Review
-                      and deploy changes separately before replay.
+                      {proposal.hypothesis} {proposal.reason}{" "}
+                      {proposal.history_used && (
+                        <small>
+                          AI cited prior findings in this prediction.
+                        </small>
+                      )}
                     </p>
-                    {!managed && s.status === "Completed" && (
-                      <button
-                        disabled={busy || !system?.online}
-                        onClick={() =>
-                          action(async () => {
-                            const job = await api(
-                              path + "&replay=" + run.id,
-                              {},
-                            );
-                            setRun(await api("runs/" + job.id));
-                          })
-                        }
-                      >
-                        Replay original test
-                      </button>
+                    {s.ranking?.length > 1 && (
+                      <details>
+                        <summary>Compare AI predictions</summary>
+                        {s.ranking.map((x) => (
+                          <p key={x.fault}>
+                            <b>{name(x.fault)}</b> {x.hypothesis} {x.reason}
+                          </p>
+                        ))}
+                      </details>
                     )}
                   </>
                 )}
-              </li>
-            )}
-            {s.verification && (
-              <li>
-                <h3>Verification · {s.verification.verdict}</h3>
-                <Measurement label="Before" m={s.experiment} />
-                <Measurement label="Replay" m={s.verification.experiment} />
-                <Measurement label="Recovery" m={s.verification.recovery} />
+                <Routes t={top} />
                 <p>
-                  {s.verification.experiment.cache_hits} cache hits. Direct
-                  carrier probe during replay · HTTP{" "}
-                  {s.verification.experiment.witness.status} in{" "}
-                  {s.verification.experiment.witness.ms} ms.
+                  The fault clears after the checks. We repeat the normal
+                  workload to confirm recovery before continuing.
                 </p>
-              </li>
+                <div className="row">
+                  <button
+                    disabled={busy || !online}
+                    className="primary"
+                    onClick={() => decide(true)}
+                  >
+                    Approve {pending.kind}
+                  </button>
+                  <button disabled={busy} onClick={() => decide(false)}>
+                    Reject
+                  </button>
+                  {!repair && (
+                    <button disabled={busy} onClick={() => decide(false, true)}>
+                      Skip
+                    </button>
+                  )}
+                </div>
+              </section>
             )}
-          </ol>
-          <details>
-            <summary>
-              Execution steps, AI calls and MCP results · {run.events.length}{" "}
-              events
-            </summary>
-            {run.events.map((e: any, i: number) => (
-              <details key={i}>
-                <summary>
-                  {e.time}s · {e.label}{" "}
-                  {e.ms != null ? " · " + e.ms + " ms" : ""}{" "}
-                  {e.usage?.total_tokens
-                    ? " · " + e.usage.total_tokens + " tokens"
-                    : ""}
-                </summary>
-                <pre>{JSON.stringify(e, null, 2)}</pre>
-              </details>
-            ))}
-          </details>
-          <details>
-            <summary>Configuration, evidence and traces</summary>
-            <pre>{JSON.stringify(s, null, 2)}</pre>
-          </details>
-        </section>
-      )}
-    </>
-  );
-}
-
-export default function Workspace() {
-  const [apps, setApps] = useState<any[]>([]),
-    [id, select] = useState(""),
-    [rows, setRows] = useState<any[]>([]),
-    [index, pick] = useState(0),
-    [key, setKey] = useState<any>(),
-    [err, error] = useState(""),
-    [loading, load] = useState(true),
-    [saving, save] = useState(false),
-    [copied, copy] = useState(false),
-    [tick, refresh] = useState(0);
-  useEffect(() => {
-    load(true);
-    error("");
-    request()
-      .then((a) => {
-        setApps(a);
-        select("parcel");
-      })
-      .catch((e) => error(e.message))
-      .finally(() => load(false));
-  }, []);
-  useEffect(() => {
-    let current = true;
-    setRows([]);
-    pick(0);
-    if (id && id !== "parcel") {
-      load(true);
-      error("");
-      request("/" + id)
-        .then((r) => {
-          if (current) setRows(r);
-        })
-        .catch((e) => {
-          if (current) error(e.message);
-        })
-        .finally(() => {
-          if (current) load(false);
-        });
-    }
-    return () => {
-      current = false;
-    };
-  }, [id, tick]);
-  const data = rows[index]?.data;
-  return (
-    <div className="workspace">
-      <nav>
-        <Orbit color="#b197ff" /> <b>ChaosPilot</b>
-        <span style={{ flex: 1 }} />{" "}
-        <a
-          href="https://github.com/drishti55/chaospilot"
-          target="_blank"
-          rel="noreferrer"
-        >
-          Source <ArrowUpRight size={15} />
-        </a>
-      </nav>
-      <div className="desk">
-        <div className="intro">
-          <small>RESILIENCE WORKSPACE</small>
-          <h1>Applications</h1>
-          <p>
-            Find out how a service handles failure. Approve the test, inspect
-            the evidence and check a repair.
-          </p>
-        </div>
-        <div className="spread">
-          <label>
-            Application　
-            <select
-              aria-label="Application"
-              value={id}
-              onChange={(e) => select(e.target.value)}
-            >
-              <option value="parcel">ParcelFlow · managed evaluation</option>
-              {apps.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name} · staging
-                </option>
-              ))}
-            </select>
-          </label>
-          <button
-            onClick={() => {
-              const d = document.getElementById("add") as HTMLDetailsElement;
-              d.open = true;
-              document.getElementById("appname")?.focus();
-            }}
-          >
-            <Plus size={16} />
-            Connect an application
-          </button>
-        </div>
-        <details id="add">
-          <summary>Register a staging connector</summary>
-          <form
-            onSubmit={async (e) => {
-              e.preventDefault();
-              const form = e.currentTarget;
-              const name = String(new FormData(form).get("name")).trim();
-              if (!name || saving) return;
-              save(true);
-              error("");
-              copy(false);
-              try {
-                const k = await request("", { name });
-                setApps((old) => [...old, { id: k.id, name }]);
-                setKey(k);
-                select(k.id);
-                (document.getElementById("add") as HTMLDetailsElement).open =
-                  false;
-                form.reset();
-              } catch (e) {
-                error(String(e));
-              } finally {
-                save(false);
-              }
-            }}
-          >
-            <input
-              id="appname"
-              required
-              maxLength={80}
-              placeholder="Application name"
-              aria-label="Application name"
-              name="name"
-            />
-            <button disabled={loading || saving} className="primary">
-              <Plus size={16} />{" "}
-              {saving ? "Registering…" : "Register application"}
-            </button>
-          </form>
-        </details>
-        {loading && <progress />}
-        {err && (
-          <div role="alert">
-            {err}{" "}
-            <button onClick={() => location.reload()}>
-              Retry loading workspace
-            </button>
-          </div>
-        )}
-        {id === "parcel" && (
-          <p>
-            Disposable shipment tracker · Testing only. No installation or API
-            key required. All changes reset after each run.
-          </p>
-        )}
-        {id && <Investigation key={id} id={id} />}
-        {id && id !== "parcel" && (
-          <>
-            <details open={key?.id === id}>
-              <summary>Connect your staging environment</summary>
-              <p>
-                1. Download and inspect the connector on your staging machine.
-                Use Python 3.11+, Docker Compose and a dedicated test
-                deployment.
-              </p>
-              <a href="/api/connector.zip" download>
-                Download connector (.zip)
-              </a>
-              <pre>{`unzip chaospilot.zip -d chaospilot
-cd chaospilot
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt
-export RELAY_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(40))')"
-python -m connector.setup /absolute/path/to/compose.yaml`}</pre>
-              <p>
-                2. Review staging.json and pilot.override.yaml. Run the
-                generated Compose command only on your dedicated staging stack.
-                Keep this terminal open.
-              </p>
-              <p>
-                3. Store the private application token locally as PILOT_TOKEN.
-                Copy it before reloading. Never share it.
-              </p>
-              {key?.id === id && (
-                <button
-                  onClick={async () => {
-                    try {
-                      await navigator.clipboard.writeText(key.token);
-                      copy(true);
-                    } catch {
-                      error(
-                        "Clipboard unavailable. Allow clipboard access and try again.",
-                      );
-                    }
-                  }}
-                >
-                  {copied ? "Token copied" : "Copy connector token"}
-                </button>
-              )}
-              <p>
-                4. Authorize only read-only staging probes, no logs. Start this
-                outbound worker once. Review the scope in your terminal. The
-                dashboard will show Connected within ten seconds.
-              </p>
-              <pre>
-                python -m connector /absolute/path/to/compose.yaml staging.json
-                --overlay pilot.override.yaml --connect {location.origin}
-                /api/apps/{id}
-              </pre>
-              <p>
-                Keep this terminal open. Reconnect after one hour. The browser
-                controls approved investigations. Review and deploy any code
-                changes locally.
-              </p>
-            </details>
-            <button onClick={() => refresh(tick + 1)}>
-              Refresh imported CLI reports
-            </button>
-            {data && (
-              <>
-                <h2>
-                  {data.project} · Recorded{" "}
-                  {new Date(rows[index].created).toLocaleString()}
-                </h2>
-                <select
-                  aria-label="Imported reports"
-                  value={index}
-                  onChange={(e) => pick(Number(e.target.value))}
-                >
-                  {rows.map((r, i) => (
-                    <option key={r.id} value={i}>
-                      {new Date(r.created).toLocaleString()} ·{" "}
-                      {r.data.plan?.fault || "Baseline"} · {r.data.verdict}
-                    </option>
-                  ))}
-                </select>
-                <section>
-                  <small>
-                    PUBLISHED REPORT · {data.plan?.fault || "BASELINE"}
-                  </small>
-                  <h1>{data.verdict}</h1>
-                  {data.replay_of && (
-                    <p>
-                      Replay of {data.replay_of} ·{" "}
-                      {data.prior.filter((x: any) => x.passed).length}/
-                      {data.prior.length} previously passed
-                    </p>
-                  )}
-                  <p>{data.plan?.hypothesis}</p>
-                  <div className="phases">
-                    {["baseline", "experiment", "recovery"].map(
-                      (k) =>
-                        data[k] && (
-                          <div className="phase" key={k}>
-                            <b>
-                              {k} · {data[k].passed}/{data[k].total} passed
-                            </b>
-                            {data[k].rows.map((r: any, i: number) => (
-                              <p key={i}>
-                                {data.topology.probes[i].path} ·{" "}
-                                {r.status ?? r.error} · {r.ms} ms ·{" "}
-                                <strong className={r.passed ? "ok" : "bad"}>
-                                  {r.passed ? "Pass" : "Fail"}
-                                </strong>
-                              </p>
-                            ))}
-                          </div>
-                        ),
-                    )}
-                  </div>
-                  {data.usage?.length > 0 && (
-                    <details>
-                      <summary>Model and MCP calls</summary>
-                      {data.usage.map((u: any, i: number) => (
-                        <p key={i}>
-                          {u.role} · {u.tokens ?? "unreported"} tokens ·{" "}
-                          {u.ms != null ? u.ms + " ms" : "timing unavailable"}{" "}
-                          {u.error}
-                        </p>
-                      ))}
-                      {data.calls?.map((c: any, i: number) => (
-                        <p key={i}>
-                          {c.tool} · {c.ms} ms {c.error}
-                        </p>
-                      ))}
-                    </details>
-                  )}
-                  {data.finding && (
-                    <>
-                      <h3>Investigation notes</h3>
-                      <p>
-                        {data.finding.diagnosis} {data.finding.uncertainty}
-                      </p>
-                      {data.finding.path && (
-                        <code>
-                          {data.finding.path}:{data.finding.line}{" "}
-                          {data.finding.function}
-                        </code>
-                      )}
-                      <h3>Suggested repair · manual review</h3>
-                      <p>
-                        {data.finding.recommendation ||
-                          "No recommendation available."}
-                      </p>
-                    </>
-                  )}
-                </section>
-                <section>
-                  <h2>Service topology</h2>
-                  <Graph key={rows[index].id} t={data.topology} />
-                </section>
-                <details>
-                  <summary>Evidence, traces and logs</summary>
-                  <pre>{JSON.stringify(data, null, 2)}</pre>
-                </details>
-              </>
+            {page === 4 && (
+              <h2>
+                Review findings · {results.filter((r) => r.finding).length}{" "}
+                completed analyses
+              </h2>
             )}
+            {results.map(report)}
+            {!complete && s.baseline && report(s, -1)}
+            {page === 3 && top && (
+              <MapView
+                t={top}
+                active={current?.status === "Running"}
+                recovery={s.recovery}
+              />
+            )}
+            <Technical run={run} />
+            {!running && planner}
           </>
-        )}
-        <a
-          className="recording"
-          href="https://github.com/drishti55/chaospilot/blob/36d90c5/case-study/RESULTS.md"
-          target="_blank"
-          rel="noreferrer"
-        >
-          <small>RECORDED CASE STUDY</small>
-          <b>Flask + MongoDB</b> Timely 503 responses under stall · 0/3 → 3/3{" "}
-          <ArrowUpRight size={16} />
-        </a>
-      </div>
+        ))}
     </div>
   );
 }

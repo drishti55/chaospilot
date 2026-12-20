@@ -113,6 +113,8 @@ async def discover():
         nodes=nodes,
         edges=edges,
         target="carrier",
+        routes=["GET /track/PF-1048"]*2,
+        budgets=[200,200],
         faults=["latency", "dependency"],
         workload="GET /track/PF-1048 · warm once then repeat twice · require Northline, In transit, 200 and ≤200 ms per lookup",
     )

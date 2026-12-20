@@ -2,7 +2,7 @@ FROM node:22-bookworm-slim AS frontend
 WORKDIR /src
 COPY package*.json ./
 RUN npm ci
-COPY index.html main.tsx Workspace.tsx style.css vite.config.mjs tsconfig.json ./
+COPY index.html *.tsx style.css vite.config.mjs tsconfig.json ./
 RUN npm run build
 
 FROM python:3.11-slim

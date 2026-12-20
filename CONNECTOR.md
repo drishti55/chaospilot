@@ -1,5 +1,9 @@
 # Guided installation for a staging operator
 
+For the local Gitea example, open http://127.0.0.1:8090 after starting the workspace. Register a staging app and save its token in a password manager. With Docker Desktop running, use `bash gitea-demo/demo.sh APP_ID local` from the repository root. Replace APP_ID with the new local application ID. Enter the token at the hidden prompt, review the route and confirm `gitea-demo`. The launcher starts Gitea, PostgreSQL and a relay. It tests only GET /api/v1/version through the relay with a 250 ms limit. It shares this public path with the local dashboard and hosted model. The direct site at http://localhost:3000 bypasses the test. Use Ctrl+C to stop the worker.
+
+For other deployments, paths stay private unless the operator passes `--share-paths`. Review all paths for credentials and personal information first. Query strings are excluded. Keep the application ID and token paired with the origin where the registration was created.
+
 Register at the Applications page and download the connector zip. Keep the tab open until you copy the token. Run these commands in Bash on the Docker host. Use a dedicated disposable staging project, a trusted manifest and a fresh directory. Python 3.11+, Docker Compose and Git for optional source review are required.
 
 ```bash
@@ -27,7 +31,7 @@ Substitute the exact application URL shown in the workspace. Review the printed 
 
 The connector polls outbound with the per-app token and a temporary lease. A job expires after 35 seconds and requires acknowledgement. Each fault needs dashboard approval. Disconnecting or cancelling revokes the active job. If communication fails a fault can persist until the relay's eight-second expiry. Allow 15 seconds for a lost connection to expire. Reconnect after an hour, a restart or any deployment change. Treat the application token like a password. It also permits report uploads and does not automatically expire with the worker.
 
-The dashboard automatically saves service names, declared and inferred edges, probe budgets, status codes, timings, pass flags, correlation IDs and agent events. The hosted model receives selected metadata and measurements. The worker does not send logs, full manifests or response bodies. No edits are applied remotely. After an independent review and authorized staging deployment, reconnect with the same policy and use Replay original test. A policy hash and original fault constrain replay. Results do not attest that a particular patch was deployed.
+The dashboard automatically saves service names, declared and inferred edges, probe budgets, status codes, timings, pass flags, correlation IDs and agent events. The hosted model receives selected metadata and measurements. The worker does not send logs, full manifests or response bodies. No edits are applied remotely. After an independent review and authorized staging deployment, reconnect with the same policy and use Verify after deployment. A policy hash and original fault constrain replay. Results do not attest that a particular patch was deployed.
 
 ## Standalone terminal mode
 

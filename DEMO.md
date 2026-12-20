@@ -2,13 +2,13 @@
 
 Keep your face visible from the first frame through the last. Pin the camera away from approval controls. Open the [workspace](https://chaospilot-production-b97cffab.up.railway.app), [Run.consume and MCP tools](engine.py), [recorded results](case-study/RESULTS.md) and [reviewed diff](case-study/proposal.patch) before recording. Keep a completed run in the same browser session as a backup. Hide secrets and notifications. Replace bracketed cues with the values on screen. The recording must last 2–5 minutes. Verify playback while signed out, with Drive sharing set to Anyone with the link, Viewer.
 
-## 0:00–0:30 · Open Applications and start ParcelFlow
+## 0:00–0:30 · Open Overview and start ParcelFlow
 
 Hi, I’m Drishti. Imagine you’re tracking a parcel. The company still has your shipment record, but the carrier’s estimate service goes offline. Can you still see where your parcel is?
 
-I built ChaosPilot to test questions like that. I’ll select availability and start an investigation. ParcelFlow is a disposable testing environment running on Railway. You can try it yourself without installing Docker or supplying a key.
+I built ChaosPilot to test questions like that. I’ll open Test planner, select Availability and let AI recommend one test. I can also queue authorized tests in a custom order. Each needs its own approval. ParcelFlow is a disposable testing environment running on Railway. You can try it yourself without installing Docker or supplying a key.
 
-## 0:30–1:05 · Expand topology and execution steps
+## 0:30–1:05 · Inspect the service map and Technical details
 
 The tracking service needs shipment data and a carrier estimate. We warm it up once, then ask twice about the same shipment. Each response needs the right shipment details and estimate within 200 milliseconds. A fast error still fails.
 

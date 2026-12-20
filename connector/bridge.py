@@ -4,7 +4,6 @@ import asyncio
 import os
 import re
 import hashlib
-import secrets
 import time
 from urllib.parse import urlsplit
 
@@ -31,6 +30,8 @@ class Inventory(Strict):
     faults: list[Literal["latency", "disconnect", "dependency", "stall"]] = Field(
         min_length=1, max_length=4
     )
+    relay: str | None = None
+    routes: list[str] = Field(default_factory=list, max_length=6)
     budgets: list[int] = Field(min_length=1, max_length=6)
 
     @model_validator(mode="after")
@@ -39,6 +40,18 @@ class Inventory(Strict):
             not re.fullmatch(r"[A-Za-z0-9_.-]{1,255}", name) for name in self.services
         ):
             raise ValueError("Invalid Compose service name")
+        if self.relay and (
+            self.relay not in self.services or self.relay == self.target
+        ):
+            raise ValueError("Unknown relay")
+        if self.routes and (
+            len(self.routes) != len(self.budgets)
+            or any(
+                not re.fullmatch(r"(GET|HEAD) /[a-zA-Z0-9_./-]{0,120}", x)
+                for x in self.routes
+            )
+        ):
+            raise ValueError("Use simple public route paths or omit --share-paths")
         if self.target not in self.services or any(
             e.source not in self.services or e.target not in self.services
             for e in self.edges
@@ -72,7 +85,7 @@ class Command(Strict):
     fault: Literal["latency", "disconnect", "dependency", "stall"] | None
 
 
-async def serve(adapter, url):
+async def serve(adapter, url, share_paths=False):
     u = urlsplit(url)
     if (
         u.username
@@ -93,11 +106,19 @@ async def serve(adapter, url):
         ).hexdigest(),
         services=p.services,
         target=p.target,
+        relay=p.relay,
+        routes=[x.method + " " + urlsplit(x.url).path for x in p.probes]
+        if share_paths
+        else [],
         edges=topology["edges"],
         faults=p.faults,
         budgets=[x.max_ms for x in p.probes],
     )
-    print(p.model_dump_json(exclude={"config_context"}, indent=2))
+    print("Local scope:", p.project, p.target, p.faults)
+    if inventory.routes:
+        print("Paths shared with dashboard and model:", inventory.routes)
+    else:
+        print("Review local endpoints in the policy file before connecting.")
     print(
         "Authorize browser-triggered GET/HEAD probes and listed relay faults for up to one hour. Service names, budgets and measurements go to the dashboard and its hosted model. No logs or bodies."
     )
@@ -111,7 +132,17 @@ async def serve(adapter, url):
             r.raise_for_status()
             return r.json()
 
-        lease = (await post("register", **inventory.model_dump()))["lease"]
+        payload = inventory.model_dump()
+        try:
+            registration = await post("register", **payload)
+        except httpx.HTTPStatusError as exc:
+            if share_paths or exc.response.status_code != 422:
+                raise
+            # Older brokers reject the optional topology fields.
+            payload.pop("routes")
+            payload.pop("relay")
+            registration = await post("register", **payload)
+        lease = registration["lease"]
         print("Connected. Keep this terminal open. Ctrl+C disconnects.")
         seen = set()
         deadline = time.monotonic() + 3550

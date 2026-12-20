@@ -25,6 +25,11 @@ async def main():
     parser.add_argument(
         "--connect", help="Serve read-only dashboard jobs for this application URL"
     )
+    parser.add_argument(
+        "--share-paths",
+        action="store_true",
+        help="Share reviewed public probe paths with dashboard and model",
+    )
     parser.add_argument("--publish", help="Dashboard application URL")
     args = parser.parse_args()
     policy = Policy.model_validate_json(Path(args.policy).read_text())
@@ -33,7 +38,7 @@ async def main():
     if args.connect:
         from .bridge import serve
 
-        return await serve(adapter, args.connect)
+        return await serve(adapter, args.connect, args.share_paths)
     from .review import inspect_repo, patch
 
     if args.source and not (args.repo and args.ai):

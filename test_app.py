@@ -262,3 +262,193 @@ def test_untrusted_history(monkeypatch, tmp_path):
             )
 
     asyncio.run(check())
+
+
+@pytest.mark.parametrize("mode", ["reject", "skip", "cancel", "recovery", "both"])
+def test_customer_queue(mode):
+    from investigation import Investigation, Selection
+
+    class Adapter:
+        def reset(self):
+            self.closed = True
+
+        async def measure(self, fault):
+            calls.append(fault)
+            passed = not fault and not (mode == "recovery" and len(calls) == 3)
+            return dict(
+                valid=True,
+                total=1,
+                passed=int(passed),
+                rows=[
+                    dict(
+                        probe=0,
+                        status=200,
+                        correct=True,
+                        ms=1 if passed else 400,
+                        passed=passed,
+                    )
+                ],
+            )
+
+    async def check():
+        adapter = Adapter()
+        memory = []
+
+        def history():
+            memory.append(True)
+            return [dict(fault="latency", cause="prior")]
+
+        faults = ["latency", "disconnect"]
+        run = Investigation(
+            "q",
+            lambda r: None,
+            "app",
+            adapter,
+            dict(faults=faults),
+            "availability",
+            history if mode == "both" else None,
+            faults,
+            "custom",
+        )
+
+        async def decide(role, messages, schema):
+            if schema is Selection:
+                assert ("prior" in messages[1][1]) == (mode == "both")
+                return dict(
+                    candidates=[
+                        dict(
+                            fault=f,
+                            hypothesis="slow",
+                            reason="test",
+                            gain=1,
+                            impact=1,
+                            confidence=0.5,
+                        )
+                        for f in faults
+                    ]
+                )
+            return dict(cause="delay", policy="manual")
+
+        run.decide = decide
+        task = asyncio.create_task(run.run(object()))
+        tokens = set()
+        for index in range(2):
+            while not run.pending and not task.done():
+                await asyncio.sleep(0.005)
+            assert run.pending and run.pending["proposal"]["fault"] == faults[index]
+            assert run.pending["token"] not in tokens
+            tokens.add(run.pending["token"])
+            if index == 0 and mode == "cancel":
+                task.cancel()
+                break
+            if index == 1 and mode in ("reject", "skip"):
+                assert calls == [None, None]
+            run.pending = None
+            run.answer.put_nowait(
+                (False if mode == "reject" else "skip")
+                if not index and mode in ("reject", "skip")
+                else True
+            )
+            if mode == "recovery":
+                break
+        await task
+        assert adapter.closed and not run.grant
+        assert len(memory) == int(mode == "both")
+        assert run.state["status"] == {"recovery": "Paused", "cancel": "Cancelled"}.get(
+            mode, "Completed"
+        )
+        assert [c for c in calls if c] == {
+            "cancel": [],
+            "recovery": ["latency"],
+            "both": faults,
+        }.get(mode, ["disconnect"])
+
+    calls = []
+    asyncio.run(asyncio.wait_for(check(), 10))
+
+
+def test_signed_out_planner(monkeypatch, tmp_path):
+    import api, engine, time
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setattr(
+        api, "db", api.create_engine("sqlite:///" + str(tmp_path / "test.db"))
+    )
+    monkeypatch.setattr(api, "limits", {})
+    monkeypatch.setenv("MODEL_KEY", "test")
+    monkeypatch.setenv("SECURE_COOKIE", "0")
+    calls = []
+    monkeypatch.setattr(api, "recent_findings", lambda *a: calls.append(a) or [])
+
+    class Planner:
+        def bind_tools(self, *a, **kwargs):
+            return self
+
+        async def ainvoke(self, messages):
+            assert "untrusted_advisory_history" not in messages[1][1]
+            action = (
+                dict(name="get_traces", args={})
+                if len(messages) == 2
+                else dict(
+                    name="Selection",
+                    args=dict(
+                        candidates=[
+                            dict(
+                                fault=f,
+                                hypothesis="test",
+                                reason="measure",
+                                gain=1,
+                                impact=1,
+                                confidence=0.5,
+                            )
+                            for f in ["latency", "dependency"]
+                        ]
+                    ),
+                )
+            )
+            return SimpleNamespace(usage_metadata=None, tool_calls=[action])
+
+    monkeypatch.setattr(engine, "ChatOpenAI", lambda **kw: Planner())
+    with TestClient(api.app, headers={"X-Pilot": "1"}) as client:
+        assert client.get("/api/system").status_code == 200
+        assert client.get("/api/apps/parcel/status").json()["online"]
+        url = "/api/runs?application=parcel"
+        for tests in [["stall"], ["latency", "latency"]]:
+            assert client.post(url, json={"tests": tests}).status_code == 422
+        job = client.post(
+            url,
+            json={
+                "mode": "custom",
+                "memory": False,
+                "tests": ["dependency", "latency"],
+            },
+        )
+        path = "/api/runs/" + job.json()["id"]
+        for fault in ("dependency", "latency"):
+            for _ in range(150):
+                report = client.get(path).json()
+                if report["pending"]:
+                    break
+                time.sleep(0.02)
+            pending = report["pending"]
+            assert pending and pending["proposal"]["fault"] == fault
+            assert report["state"]["baseline"]["passed"] == 2
+            assert not report["state"].get("experiment")
+            ticket = {"approve": False, "token": pending["token"]}
+            assert client.post(path + "/decision", json=ticket).status_code == 200
+            assert (
+                client.post(
+                    path + "/decision", json={**ticket, "approve": True}
+                ).status_code
+                == 409
+            )
+        for _ in range(100):
+            if client.get(path).json()["state"]["status"] != "Running":
+                break
+            time.sleep(0.02)
+        assert not calls
+        assert [q["status"] for q in client.get(url).json()[0]["summary"]["queue"]] == [
+            "Rejected",
+            "Rejected",
+        ]
+        assert "get_traces" in client.get(path + "/events").text

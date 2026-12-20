@@ -1,6 +1,7 @@
 """Shared graph for the managed HTTP adapter and outbound Compose workers."""
 
 import json
+import time
 import re
 from typing import Literal
 from pydantic import Field, field_validator
@@ -43,6 +44,7 @@ class Option(ModelText):
     reason: str = Field(max_length=450)
     gain: float = Field(ge=0, le=1)
     impact: float = Field(ge=0, le=1)
+    history_used: bool = False
     confidence: float = Field(ge=0, le=1)
 
 
@@ -50,7 +52,16 @@ class Selection(Schema):
     candidates: list[Option] = Field(min_length=1, max_length=4)
 
 
+class Alternative(ModelText):
+    name: str = Field(max_length=90)
+    approach: str = Field(max_length=320)
+    benefit: str = Field(max_length=220)
+    tradeoff: str = Field(max_length=220)
+    effort: Literal["Low", "Medium", "High", "Unknown"]
+
+
 class Finding(ModelText):
+    alternatives: list[Alternative] = Field(default_factory=list, max_length=3)
     cause: str = Field(max_length=650)
     evidence: str = Field(max_length=500)
     uncertainty: str = Field(max_length=450)
@@ -59,7 +70,18 @@ class Finding(ModelText):
 
 
 class Investigation(Run):
-    def __init__(self, id, save, uid, adapter, topology, objective, history=None):
+    def __init__(
+        self,
+        id,
+        save,
+        uid,
+        adapter,
+        topology,
+        objective,
+        history=None,
+        selected=None,
+        mode="guided",
+    ):
         super().__init__(id, save, adapter)
         self.managed = isinstance(adapter, Parcel)
         if not self.managed:
@@ -68,8 +90,32 @@ class Investigation(Run):
         self.replayed = False
         self.prior = None
         self.history = history
+        self.state.update(
+            started=time.time(),
+            memory=bool(history),
+            mode=mode,
+            results=[],
+            queue=[dict(fault=f, status="Selected") for f in selected or []],
+            phase="Checking normal behavior",
+        )
+
+    def stage(self, label, status=None):
+        self.state["phase"] = label
+        if status and self.state["queue"]:
+            self.state["queue"][len(self.state["results"])]["status"] = status
+        self.event(label)
 
     def cleanup(self):
+        for entry in self.state["queue"][len(self.state["results"]) :]:
+            entry["status"] = (
+                "Failed"
+                if self.state["status"] == "Failed" and entry["status"] != "Selected"
+                else "Cancelled"
+            )
+        if self.state.get("experiment_approved") and not self.state.get("recovery"):
+            self.state["cleanup_notice"] = (
+                "Recovery unconfirmed. Inspect the staging route before another test. External relays expire within eight seconds."
+            )
         self.lab.reset()
         if not self.managed:
             self.lab.run = None
@@ -131,10 +177,11 @@ class Investigation(Run):
             self.consume("experiment", fault)
             if fault not in self.state["topology"]["faults"]:
                 raise PermissionError()
-            return dict(
-                experiment=await self.lab.measure(fault),
-                recovery=await self.lab.measure(None),
-            )
+            self.stage("Running the approved test", "Running")
+            measured = await self.lab.measure(fault)
+            self.state["experiment"] = measured
+            self.stage("Checking recovery after cleanup", "Measuring recovery")
+            return dict(experiment=measured, recovery=await self.lab.measure(None))
 
         @m.tool()
         def apply_policy() -> dict:
@@ -157,7 +204,10 @@ class Investigation(Run):
                 ("experiment", self.state["plan"]["fault"]),
                 ("recovery", None),
             ]:
+                self.stage("Replay · " + k)
                 result[k] = await self.lab.measure(f)
+                if k == "baseline" and not healthy(result[k]):
+                    raise RuntimeError("Replay baseline failed")
             return dict(result, verdict=compare(result, self.state))
 
         return m
@@ -177,8 +227,14 @@ class Investigation(Run):
             cache_policy if self.managed else "Manual review only"
         )
         if schema is Selection and self.history:
-            data["untrusted_advisory_history"] = (await self.tool("recent_findings"))[
-                "previous"
+            if "previous" not in self.state:
+                self.state["previous"] = (await self.tool("recent_findings"))[
+                    "previous"
+                ]
+            data["untrusted_advisory_history"] = self.state["previous"]
+        if schema is Selection:
+            data["remaining"] = [
+                q["fault"] for q in self.state["queue"] if q["status"] == "Selected"
             ]
         messages = [
             (
@@ -202,6 +258,7 @@ class Investigation(Run):
             return self.state.copy()
 
         async def survey(s):
+            self.stage("Checking normal behavior")
             b = await self.tool("baseline")
             return update(
                 "Baseline measured",
@@ -213,12 +270,16 @@ class Investigation(Run):
             if self.prior:
                 return update(
                     "Original experiment selected",
-                    plan=self.prior["plan"],
-                    ranking=self.prior["ranking"],
+                    plan=dict(
+                        fault=self.prior["plan"]["fault"],
+                        reason="Repeat the original test against the same policy.",
+                    ),
+                    ranking=[],
                 )
+            self.stage("Comparing permitted tests")
             result = await self.reason(
                 "System analyst",
-                "Propose one distinct prediction for EACH allowed fault and no others. Score information gain, impact and prior confidence from 0 to 1 given the objective. A probe budget is a scoring rule, not a client timeout.",
+                "Propose one distinct prediction for EACH allowed fault and no others. Score information gain, impact and prior confidence from 0 to 1 given the objective. Explain the expected impact, uncertainty, and usefulness with fresh evidence. Set history_used true only if prior findings influenced this prediction and identify the hint in reason. Never infer intermittent behavior from isolated samples. A probe budget is a scoring rule, not a client timeout.",
                 Selection,
             )
             ranked = {}
@@ -229,6 +290,9 @@ class Investigation(Run):
                 uncertainty = 1 - abs(2 * c["confidence"] - 1)
                 cost = 0.5 if fault == "stall" else 0.25 if fault == "latency" else 0.1
                 risk = 0.2 if fault != "latency" else 0.1
+                c["history_used"] = bool(
+                    self.state.get("previous") and c.get("history_used")
+                )
                 ranked[fault] = dict(
                     c,
                     uncertainty=round(uncertainty, 3),
@@ -238,16 +302,46 @@ class Investigation(Run):
                     effect=effects[fault],
                 )
             ranking = sorted(ranked.values(), key=lambda c: -c["score"])
-            if not ranking or ranking[0]["score"] <= 0:
+            queue = self.state["queue"]
+            idx = len(self.state["results"])
+            if queue:
+                remaining = queue[idx:]
+                if self.state["mode"] == "guided":
+                    order = [c["fault"] for c in ranking]
+                    remaining.sort(
+                        key=lambda q: (
+                            order.index(q["fault"]) if q["fault"] in order else 99
+                        )
+                    )
+                    queue[idx:] = remaining
+                fault = queue[idx]["fault"]
+                choice = ranked.get(
+                    fault,
+                    dict(
+                        fault=fault,
+                        effect=effects[fault],
+                        reason="Selected in your plan. No model prediction available.",
+                    ),
+                )
+            elif not ranking or ranking[0]["score"] <= 0:
                 return update("No supported experiment", status="Inconclusive")
-            return update("Experiment selected", ranking=ranking, plan=ranking[0])
+            else:
+                choice = ranking[0]
+                queue.append(dict(fault=choice["fault"], status="Selected"))
+            return update("Experiment selected", ranking=ranking, plan=choice)
 
         def gate(kind):
             def decide(s):
                 repair = kind == "repair"
                 proposal = s["finding"] if repair else s["plan"]
-                if not interrupt(dict(kind=kind, proposal=proposal)):
-                    return update("Proposal rejected", status="Rejected")
+                answer = interrupt(dict(kind=kind, proposal=proposal))
+                if answer is not True:
+                    return update(
+                        "Proposal declined",
+                        decision="Skipped" if answer == "skip" else "Rejected",
+                    )
+                if not repair:
+                    self.stage("Approval received", "Approved")
                 self.grant = (kind, proposal["policy" if repair else "fault"])
                 return update(
                     kind.capitalize() + " approved", **{kind + "_approved": True}
@@ -262,9 +356,11 @@ class Investigation(Run):
             )
 
         async def diagnose(s):
+            self.stage("Analyzing measurements", "Analyzing")
+            self.state["outcome"] = compare(s, self.prior)
             d = await self.reason(
                 "Failure investigator",
-                "Cite actual values and distinguish injected effects from intrinsic defects. Probe budgets do not imply client timeouts. Do not claim deployment. "
+                "Cite actual values and distinguish injected effects from intrinsic defects. Probe budgets do not imply client timeouts. Do not claim deployment. Only if evidence justifies a repair, compare up to two distinct alternatives with estimated effort, best first; justify preference in recommendation. Otherwise return empty alternatives. Never relax criteria. Never infer user counts or unmeasured impact. "
                 + (
                     "When a failed warm tracking lookup can reuse recent carrier estimates, recommend cache_eta and explain staleness. Otherwise choose manual."
                     if self.managed
@@ -282,9 +378,8 @@ class Investigation(Run):
             return update(
                 "Evidence reviewed",
                 finding=d,
-                outcome=compare(s, self.prior),
+                outcome=self.state["outcome"],
                 supported=supported,
-                status="Running" if supported else "Completed",
             )
 
         async def apply(s):
@@ -296,8 +391,68 @@ class Investigation(Run):
             return update(
                 "Replay measured",
                 verification=await self.tool("replay"),
-                status="Completed",
             )
+
+        def finish(s):
+            queue = self.state["queue"]
+            results = self.state["results"]
+            row = queue[len(results)]
+            status = "Completed" if s.get("experiment") else s["decision"]
+            recovery = s.get("verification", s).get("recovery")
+            safe = not s.get("experiment") or (
+                recovery
+                and healthy(recovery)
+                and (
+                    not s.get("verification")
+                    or s["verification"]["experiment"]["valid"]
+                )
+            )
+            row.update(
+                status=status,
+                outcome=s.get("outcome"),
+                recovery=healthy(recovery) if recovery else None,
+                verdict=s.get("verification", {}).get("verdict"),
+                repair=s.get("decision") if s.get("supported") else None,
+            )
+            keys = (
+                "baseline",
+                "experiment",
+                "recovery",
+                "ranking",
+                "plan",
+                "finding",
+                "verification",
+                "outcome",
+                "supported",
+                "decision",
+                "applied",
+                "experiment_approved",
+                "repair_approved",
+            )
+            results.append({k: s.get(k) for k in keys})
+            if not safe or (s.get("experiment") and not s["experiment"]["valid"]):
+                return update(
+                    "Queue halted",
+                    status="Paused",
+                    phase="Inspect cleanup and recovery before starting a new investigation",
+                )
+            if len(results) == len(queue):
+                final = (
+                    "Completed"
+                    if any(q["status"] == "Completed" for q in queue)
+                    else status
+                )
+                return update(
+                    "Investigation complete",
+                    status=final,
+                    phase="Investigation complete",
+                )
+            if self.managed:
+                self.lab.cache = False
+                self.replayed = False
+            for k in keys:
+                self.state.pop(k, None)
+            return update("Next test", phase="Checking normal behavior")
 
         for name, fn in dict(
             survey=survey,
@@ -308,20 +463,22 @@ class Investigation(Run):
             consent=gate("repair"),
             apply=apply,
             verify=verify,
+            finish=finish,
         ).items():
             graph.add_node(name, fn)
         graph.add_edge(START, "survey")
-        for a, b in [
-            ("survey", "plan"),
-            ("plan", "approve"),
-            ("approve", "execute"),
-            ("diagnose", "consent"),
-            ("consent", "apply"),
-        ]:
+        for a, b in [("survey", "plan"), ("plan", "approve"), ("finish", "survey")]:
             graph.add_conditional_edges(
                 a, lambda s, dest=b: dest if s["status"] == "Running" else END
             )
+        for a, b in [("approve", "execute"), ("consent", "apply")]:
+            graph.add_conditional_edges(
+                a, lambda s, dest=b: "finish" if s.get("decision") else dest
+            )
         graph.add_edge("execute", "diagnose")
+        graph.add_conditional_edges(
+            "diagnose", lambda s: "consent" if s["supported"] else "finish"
+        )
         graph.add_edge("apply", "verify")
-        graph.add_edge("verify", END)
+        graph.add_edge("verify", "finish")
         return graph.compile(checkpointer=InMemorySaver())

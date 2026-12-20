@@ -18,7 +18,7 @@ from connected import install
 from investigation import Investigation
 from typing import Literal
 import parcel, bridge
-from pydantic import StrictBool
+from pydantic import StrictBool, Field
 from engine import Run, Schema
 from lab import cluster, discover, metrics, links
 
@@ -73,7 +73,16 @@ class Created(Schema):
     id: str
 
 
+class Plan(Schema):
+    tests: list[Literal["latency", "dependency", "disconnect", "stall"]] = Field(
+        default_factory=list, max_length=3
+    )
+    memory: StrictBool = False
+    mode: Literal["guided", "custom"] = "guided"
+
+
 class Summary(Created):
+    summary: dict = Field(default_factory=dict)
     created: str
     status: str
 
@@ -141,9 +150,22 @@ async def history(req: Request, application: str | None = None) -> list[dict]:
     key = runs.c.report["state"]["application"].as_string()
     with db.connect() as c:
         return [
-            dict(x)
+            dict(
+                id=x.id,
+                status=x.status,
+                created=x.created,
+                summary={
+                    k: x.summary.get(k)
+                    for k in ("objective", "queue", "outcome", "phase", "replay_of")
+                },
+            )
             for x in c.execute(
-                select(runs.c.id, runs.c.status, runs.c.created)
+                select(
+                    runs.c.id,
+                    runs.c.status,
+                    runs.c.created,
+                    runs.c.report["state"].label("summary"),
+                )
                 .where(runs.c.owner == req.state.owner, key == application)
                 .order_by(runs.c.created.desc())
                 .limit(50)
@@ -154,12 +176,7 @@ async def history(req: Request, application: str | None = None) -> list[dict]:
 def recent_findings(owner, application, objective, scope):
     state = runs.c.report["state"]
     query = (
-        select(
-            state["plan"]["fault"].as_string().label("fault"),
-            state["finding"]["cause"].as_string().label("cause"),
-            state["outcome"].as_string().label("outcome"),
-            state["verification"]["verdict"].as_string().label("repair_verdict"),
-        )
+        select(state)
         .where(
             runs.c.owner == owner,
             runs.c.status == "Completed",
@@ -170,8 +187,22 @@ def recent_findings(owner, application, objective, scope):
         .order_by(runs.c.created.desc(), runs.c.id.desc())
         .limit(3)
     )
+    records = []
     with db.connect() as c:
-        return [dict(row) for row in c.execute(query).mappings()]
+        for report in c.scalars(query):
+            for item in reversed(report.get("results") or [report]):
+                if item.get("finding") and item.get("plan"):
+                    records.append(
+                        dict(
+                            fault=item["plan"]["fault"],
+                            cause=item["finding"]["cause"],
+                            outcome=item.get("outcome"),
+                            repair_verdict=(item.get("verification") or {}).get(
+                                "verdict"
+                            ),
+                        )
+                    )
+    return records[:3]
 
 
 @app.post("/api/runs", response_model=Created)
@@ -179,6 +210,8 @@ async def start(
     req: Request,
     application: str | None = None,
     replay: str | None = None,
+    plan: Plan = Plan(),
+    item: int | None = None,
     objective: Literal["availability", "latency", "correctness"] = "availability",
 ) -> dict:
     if not (os.getenv("MODEL_KEY") or os.getenv("GROQ_API_KEY")):
@@ -193,6 +226,12 @@ async def start(
         if not application or application == "parcel":
             raise HTTPException(409, "Only staging reports can be replayed manually")
         prior = read(req, replay)["state"]
+        if item is not None:
+            results = prior.get("results", [])
+            if not 0 <= item < len(results):
+                raise HTTPException(409, "Unknown queue entry")
+            prior = {**prior, **results[item]}
+        objective = prior.get("objective", objective)
         if (
             prior.get("application") != application
             or prior["status"] != "Completed"
@@ -205,8 +244,30 @@ async def start(
         info = await resolve(req, application)
         if not info["online"]:
             raise HTTPException(409, "Connect the staging worker first.")
+        allowed = info["topology"]["faults"]
+        if (
+            len(set(plan.tests)) != len(plan.tests)
+            or not set(plan.tests) <= set(allowed)
+            or (plan.mode == "custom" and not plan.tests)
+        ):
+            raise HTTPException(
+                422, "Choose distinct tests allowed by the current connector."
+            )
+        if prior and (not prior.get("plan") or prior["plan"]["fault"] not in allowed):
+            raise HTTPException(409, "Original test no longer permitted")
         if prior and prior["topology"].get("scope") != info["topology"]["scope"]:
             raise HTTPException(409, "Replay requires the original staging policy")
+    if (
+        application
+        and application != "parcel"
+        and any(
+            r.state.get("topology", {}).get("scope") == info["topology"]["scope"]
+            for r in active.values()
+        )
+    ):
+        raise HTTPException(
+            409, "This staging policy already has a running investigation."
+        )
     if len(active) >= 3 or any(r.owner == owner for r in active.values()):
         raise HTTPException(
             409, "Sandbox busy. Finish the active run or retry shortly."
@@ -237,12 +298,16 @@ async def start(
             adapter,
             info["topology"],
             objective,
-            history=lambda: recent_findings(owner, application, objective, scope),
+            history=(lambda: recent_findings(owner, application, objective, scope))
+            if plan.memory and not prior
+            else None,
+            selected=[prior["plan"]["fault"]] if prior else plan.tests,
+            mode=plan.mode,
         )
         if prior:
             r.prior = prior
             r.state.update(
-                objective=prior["objective"],
+                objective=prior.get("objective", objective),
                 replay_of=replay,
                 prior_rows=prior["experiment"]["rows"],
             )
@@ -315,6 +380,7 @@ async def events(req: Request, id: str):
 class Decision(Schema):
     token: str
     approve: StrictBool
+    skip: StrictBool = False
 
 
 @app.post("/api/runs/{id}/decision")
@@ -323,9 +389,24 @@ async def decision(req: Request, id: str, d: Decision) -> dict:
     r = active.get(id)
     if not r or not r.pending or r.pending["token"] != d.token:
         raise HTTPException(409, "Approval expired")
+    if d.skip and (
+        d.approve
+        or r.pending["kind"] != "experiment"
+        or not isinstance(r, Investigation)
+    ):
+        raise HTTPException(422, "Only an unapproved test can be skipped")
+    if (
+        d.approve
+        and isinstance(r, Investigation)
+        and not r.managed
+        and not r.lab.online()
+    ):
+        raise HTTPException(
+            409, "Connector expired. Stop and reconnect before starting again."
+        )
     r.pending = None
-    r.event("Human decision", approve=d.approve)
-    r.answer.put_nowait(d.approve)
+    r.event("Human decision", approve=d.approve, skip=d.skip)
+    r.answer.put_nowait("skip" if d.skip else d.approve)
     return {"accepted": True}
 
 

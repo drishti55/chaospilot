@@ -676,6 +676,10 @@ class Run:
                         break
                     self.pending = result["__interrupt__"][0].value
                     self.pending["token"] = result["__interrupt__"][0].id
+                    if self.pending["kind"] == "experiment" and self.state.get("queue"):
+                        self.state["queue"][len(self.state["results"])]["status"] = (
+                            "Awaiting approval"
+                        )
                     self.event(
                         "Approval required",
                         proposal={

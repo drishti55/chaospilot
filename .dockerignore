@@ -23,3 +23,5 @@ staging-*.json
 staging-*.patch
 staging.json
 pilot.override.yaml
+
+gitea-demo/

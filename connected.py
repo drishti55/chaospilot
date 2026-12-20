@@ -1,5 +1,6 @@
 """Session-owned staging applications. Authenticated outbound connectors can claim only their own jobs."""
 
+import time
 import hashlib
 import bridge, parcel
 import secrets
@@ -146,6 +147,9 @@ def install(app, meta, db):
         link = bridge.connections.get(uid)
         return dict(
             online=bool(link and link.online()),
+            last_seen=(datetime.now(UTC).timestamp() - (time.monotonic() - link.seen))
+            if link
+            else None,
             topology=link.topology() if link and link.online() else None,
         )
 

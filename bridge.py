@@ -37,8 +37,22 @@ class Link:
     def topology(self):
         return dict(
             scope=self.info.scope,
+            relay=self.info.relay,
+            routes=self.info.routes,
+            budgets=self.info.budgets,
             nodes={s: {"health": "discovered"} for s in self.info.services},
-            edges=[e.model_dump() for e in self.info.edges],
+            edges=[e.model_dump() for e in self.info.edges]
+            + (
+                [
+                    dict(
+                        source=self.info.relay,
+                        target=self.info.target,
+                        kind="test route",
+                    )
+                ]
+                if self.info.relay
+                else []
+            ),
             target=self.info.target,
             faults=self.info.faults,
             workload=f"Local read-only checks · budgets in ms {self.info.budgets}",

@@ -7,13 +7,10 @@ ChaosPilot helps developers test how a staging application handles dependency fa
 ## Try the agent without installing anything
 
 1. Open the workspace in a fresh browser session. Select **ParcelFlow**, a managed testing environment adapted from the staging tracking app. No Docker installation, account or personal model key is required.
-2. Inspect the topology, choose an objective and click **Start investigation**. Expand the execution steps to inspect model timing, tokens and MCP results.
-3. Review the proposed fault and its rationale. Reject it or choose **Approve experiment**. Compare tracking responses before, during and after the fault.
-4. If offered, review the temporary ETA cache and choose **Approve repair**. Check verification and the direct carrier probe. Use **Stop investigation** during an active run or reopen a saved report from history in the same browser.
+2. In **Test planner**, choose a goal. Leave the guided selection empty for one recommendation or select permitted tests. **Custom order** keeps your chosen sequence. Previous findings are optional and off by default.
+3. Start the investigation. Review the normal checks, predictions and scope. Approve, skip or reject each test separately. **Technical details** contains the model and MCP activity.
+4. Compare the three measurement windows. If offered, approve the temporary cache separately and inspect the same-fault replay. Reopen saved reports under **History**. See [the connector guide](CONNECTOR.md) for local Gitea.
 
-![Applications workspace](overview.png)
-
-![Local ParcelFlow replay with two successful warm lookups](investigation.png)
 
 ## How it works
 
@@ -85,7 +82,7 @@ ParcelFlow and DeskOps were separate AI-assisted evaluation apps. Each received 
 
 | Problem | Choice and alternative | Evidence and trade-off |
 |---|---|---|
-| Which fault is worth testing? | Let the model propose hypotheses instead of always following a script. Python ranks the candidates. | See Competing hypotheses. Scores are heuristic and no superiority over rules has been established. |
+| Which fault is worth testing? | Let the model propose hypotheses instead of always following a script. Python ranks the candidates. | See Compare AI predictions. Scores are heuristic and no superiority over rules has been established. |
 | Can the agent judge its own repair? | Compare metrics in Python instead of relying on model prose. | A quick 502 still fails tracking. Rules only see collected metrics. |
 | How do pauses and replanning work? | LangGraph interrupts and conditional edges instead of nested callbacks. | Approvals and follow-up tests are visible. Active checkpoints are process-local. |
 | Why MCP? | Discover typed tools over an in-memory client/server session instead of custom direct calls. | Execution traces show arguments and results. More plumbing, no process isolation. |
@@ -118,7 +115,7 @@ Use SQLite by default or set DATABASE_URL for PostgreSQL. The hosted service use
 
 Run `.venv/bin/python -m pytest -q test_app.py` for the existing scripted graph, HTTP, permission and session checks. They require loopback sockets. Use `npm run build` to type-check and bundle. For a live check try the hosted steps above, inspect a result and stop a second run.
 
-Each unified run tests one selected fault with an optional approved managed replay. Quotas, provider failures and browser session loss can interrupt work. The planner retrieves up to three completed reports through MCP for the same browser session, application, objective and connector policy. It receives a short prior finding, fault, outcome and available repair verdict as untrusted hints. A fresh baseline and new approvals are required. A different session cookie has separate history. The dashboard is not an enterprise identity system. Review staging logs before sharing. The planner treats retrieved text as untrusted data. The backend restricts model calls to allowed reads and validates structured responses before use. Write tools require scoped authorization. Credential-pattern checks cover recognizable formats only. Embedded instructions can still influence model advice, so review the evidence before approving any action.
+The queue permits at most three distinct tests, the largest compatible Compose policy. Each has a fresh baseline and its own single-use approval. A run retains the ten-minute and twenty-model-request caps. Managed cache replay requires another approval and resets before the next test. Inconclusive fault evidence or unsuccessful recovery halts the queue. Inspect staging and start a new run after resolving the issue. Quotas, provider failures and browser session loss can interrupt work. When enabled the planner retrieves up to three findings from the last three completed reports through MCP for the same browser session, application, objective and connector policy. It receives a short prior finding, fault, outcome and available repair verdict as untrusted hints. A fresh baseline and new approvals are required. A different session cookie has separate history. The dashboard is not an enterprise identity system. Review staging logs before sharing. The planner treats retrieved text as untrusted data. The backend restricts model calls to allowed reads and validates structured responses before use. Write tools require scoped authorization. Credential-pattern checks cover recognizable formats only. Embedded instructions can still influence model advice, so review the evidence before approving any action.
 
 ## AI-assisted development
 
