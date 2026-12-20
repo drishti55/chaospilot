@@ -124,3 +124,23 @@ AI assisted with implementation, review, debugging, test design and documentatio
 ## Adaptive staging investigations
 
 The [Gitea profiles](CONNECTOR.md#expanded-gitea-investigations) separate incoming traffic tests from PostgreSQL tests. Guided queues reconsider the remaining selection after each fresh baseline using measured results from the same run. The memory switch controls prior reports independently. A suggested follow-up opens a new plan only when the connected policy still matches. Suggested coverage outside that policy requires operator setup.
+
+## How a connected staging investigation works
+
+The staging workflow uses three tool-using roles on one configured model. LangGraph runs them in sequence. A quick check ends after the baseline. A replay reuses the original plan.
+
+| Role | Work | Output |
+| --- | --- | --- |
+| Service analyst | Reviews the authorized inventory and normal checks once per new investigation | Service questions and one missing check. Python drops unknown services, duplicates and the relay. |
+| System analyst | Compares allowed scenarios using the objective, service review, fresh measurements and optional prior findings | Ranked hypotheses. Python scores gain + impact + uncertainty − cost − risk and respects custom ordering. |
+| Failure investigator | Compares normal, disrupted and recovery readings after each approved experiment | Likely cause, uncertainty, repair options and an optional follow-up |
+
+Each role first selects a read-only MCP tool, then returns a schema-validated result. A successful one-test path normally takes six model responses. Open AI activity to see actual calls. Technical details includes tool events. A model response alone never grants permission to inject a fault. The graph pauses for approval, consumes a matching one-use grant and sends the bounded job to an outbound staging worker. The worker checks local policy. Recovery is measured separately. Changes to a customer app require manual review and deployment, followed by a replay. Only the managed parcel example supports the temporary cache change.
+
+### Getting more coverage
+
+Use Applications to check a single HTTPS page from your browser. Publish the displayed verification code and allow cross-origin access to the file and page. A HEAD response measures reachability only. This check stays in the browser.
+
+For staging, download the connector and run setup in a fresh directory. Select up to six safe GET paths. Include a feature and a comparison check, such as repository search and app version. Setup can include already staging-labelled direct Compose dependencies on the map with explicit selection. They are visible for suggestions only. Each fault target needs its own approved relay configuration. Share paths and component types only after reviewing them with the connector's optional --share-paths flag. Without it the hosted service receives less context. A connected Quick check runs the approved read-only workload once without model calls or fault injection.
+
+The map covers reported services and links. No automatic discovery of hidden endpoints, load generation, process restarts, resource exhaustion, or production writes are provided.

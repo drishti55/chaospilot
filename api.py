@@ -77,7 +77,7 @@ class Created(Schema):
 class Plan(Schema):
     tests: list[StagingFault] = Field(default_factory=list, max_length=3)
     memory: StrictBool = False
-    mode: Literal["guided", "custom"] = "guided"
+    mode: Literal["guided", "custom", "quick"] = "guided"
 
 
 class Summary(Created):
@@ -213,13 +213,15 @@ async def start(
     item: int | None = None,
     objective: Literal["availability", "latency", "correctness"] = "availability",
 ) -> dict:
-    if not (os.getenv("MODEL_KEY") or os.getenv("GROQ_API_KEY")):
+    if plan.mode != "quick" and not (os.getenv("MODEL_KEY") or os.getenv("GROQ_API_KEY")):
         raise HTTPException(
             503, "Set MODEL_KEY in .env and restart to enable cloud investigations."
         )
     owner = req.state.owner
     if not req.cookies.get("pilot"):
         raise HTTPException(403, "Load the dashboard first")
+    if plan.mode == "quick" and (not application or application == "parcel" or replay or plan.tests):
+        raise HTTPException(422, "Quick checks require a staging connector and no faults.")
     prior = None
     if replay:
         if not application or application == "parcel":

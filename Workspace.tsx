@@ -1,3 +1,4 @@
+import WebsiteCheck from "./WebsiteCheck";
 import { useState, useEffect } from "react";
 import {
   Trash2,
@@ -20,7 +21,7 @@ import {
   goals,
   MapView,
   Scope,
-  TestDetails,
+  ApprovalStory,
   outcome,
   summary,
   Routes,
@@ -370,6 +371,7 @@ export default function Workspace() {
               </div>
             ))}
           </section>
+          <WebsiteCheck />
           <section>
             <h2>Connect an application</h2>
             <p>
@@ -531,7 +533,7 @@ function Desk({ app, page, go, token, children }: any) {
     es.onerror = () => message("Live updates interrupted. Reconnecting…");
     return () => es.close();
   }, [run?.id, running]);
-  function start(index?: number) {
+  function start(index?: number, quick = false) {
     act(async () => {
       const replay = index != null;
       const job = await api(
@@ -541,7 +543,7 @@ function Desk({ app, page, go, token, children }: any) {
           (replay
             ? "&replay=" + run.id + (index >= 0 ? "&item=" + index : "")
             : ""),
-        replay ? { memory: false } : { mode, memory, tests: selected },
+        quick ? {mode: "quick", tests: [], memory: false} : replay ? { memory: false } : { mode, memory, tests: selected },
       );
       go(3);
       const r = await api("runs/" + job.id);
@@ -629,7 +631,6 @@ function Desk({ app, page, go, token, children }: any) {
   const report = (r, i) => (
     <Result
       key={i}
-      findingsFirst={page === 4}
       followUp={
         online &&
         !running &&
@@ -781,6 +782,14 @@ function Desk({ app, page, go, token, children }: any) {
       )}
       {page === 2 && t && (
         <>
+          {!managed && <section>
+            <header>
+              <h2>Quick check</h2>
+              <button disabled={!online || busy || running} onClick={() => start(undefined, true)}>Check now</button>
+            </header>
+            <p>Check the connected features once without slowing or interrupting traffic.</p>
+            <small>For a failure test, choose a goal below. AI will review the connected services before you approve anything.</small>
+          </section>}
           <section>
             <h2>1　What matters most?</h2>
             <div className="grid">
@@ -1049,7 +1058,7 @@ function Desk({ app, page, go, token, children }: any) {
                   before retrying.
                 </p>
               )}
-              <ol className="steps">
+              {s.mode === "quick" ? <p>Read-only check · No interruption</p> : <ol className="steps">
                 {[
                   "Normal checks",
                   "Plan",
@@ -1079,7 +1088,29 @@ function Desk({ app, page, go, token, children }: any) {
                     </li>
                   );
                 })}
-              </ol>
+              </ol>}
+              {run.events.some(e => e.call_number) && <details>
+                <summary>AI activity · {run.events.filter(e => e.call_number).length} model responses</summary>
+                {run.events.filter(e => e.call_number).map(e =>
+                  <div className="line" key={e.call_number}>
+                    <b>{e.label}</b>
+                    <span>{e.tools?.map(t => t.name).join(", ") || "No tool selected"}</span>
+                    <small>{e.model} · {e.ms} ms</small>
+                  </div>)}
+              </details>}
+              {s.coverage && <div className="coverage">
+                <h3>What should we test?</h3>
+                <small>AI suggestions based on the services and checks you shared</small>
+                <div className="grid">
+                  {s.coverage.services.map(item => <article key={item.service}>
+                    <small>{item.target ? "Current test target" : "Needs separate setup"}</small>
+                    <b>{item.service}</b>
+                    <span>{item.purpose}</span>
+                    <strong>{item.question}</strong>
+                  </article>)}
+                </div>
+                <p><b>Consider adding</b> · {s.coverage.missing_check}</p>
+              </div>}
               {q.length > 0 && (
                 <small>
                   {results.length} of {q.length} reviewed ·{" "}
@@ -1143,44 +1174,12 @@ function Desk({ app, page, go, token, children }: any) {
                     ? " · AI pick"
                     : ""}
                 </small>
-                <h2>
-                  {repair
-                    ? "Try saving delivery estimates?"
-                    : name(proposal.fault)}
-                </h2>
-                {repair && (
-                  <p>
-                    Save estimates for 30 seconds and repeat the test once.
-                    Estimates may be outdated. First visits can still fail.
-                  </p>
-                )}
-                <Scope t={top} f={repair ? s.plan.fault : proposal.fault} />
-                <Routes t={top} />
-                <p>Then we’ll check if the app works normally.</p>
-                <details>
-                  <summary>
-                    {repair ? "Test details" : "Why this test?"}
-                  </summary>
-                  <TestDetails t={top} />
-                  {!repair && (
-                    <>
-                      <p>
-                        {proposal.hypothesis} {proposal.reason}
-                      </p>
-                      {proposal.history_used && (
-                        <small>AI used earlier findings.</small>
-                      )}
-                      {s.ranking
-                        ?.filter((x) => x.fault !== proposal.fault)
-                        .map((x) => (
-                          <p key={x.fault}>
-                            <b>{name(x.fault)}</b>
-                            {x.hypothesis} {x.reason}
-                          </p>
-                        ))}
-                    </>
-                  )}
-                </details>
+                <ApprovalStory
+                  t={top}
+                  s={s}
+                  repair={repair}
+                  proposal={proposal}
+                />
                 <div className="row">
                   <button
                     disabled={busy || !online}
@@ -1200,6 +1199,13 @@ function Desk({ app, page, go, token, children }: any) {
                 </div>
               </section>
             )}
+            {top && (
+              <MapView
+                t={top}
+                active={current?.status === "Running"}
+                recovery={s.recovery}
+              />
+            )}
             {page === 4 && (
               <h2>
                 Review findings · {results.filter((r) => r.finding).length}{" "}
@@ -1207,14 +1213,10 @@ function Desk({ app, page, go, token, children }: any) {
               </h2>
             )}
             {results.map(report)}
-            {!complete && s.baseline && report(s, -1)}
-            {page === 3 && top && (
-              <MapView
-                t={top}
-                active={current?.status === "Running"}
-                recovery={s.recovery}
-              />
-            )}
+            {!complete &&
+              s.baseline &&
+              (!pending || s.experiment) &&
+              report(s, -1)}
             <Technical run={run} />
             {!running && planner}
           </>

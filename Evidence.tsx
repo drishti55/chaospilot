@@ -7,6 +7,9 @@ import {
   Position,
 } from "@xyflow/react";
 import {
+  ArrowRight,
+  CircleCheck,
+  CircleX,
   Server,
   Database,
   Route,
@@ -37,7 +40,7 @@ export const catalog = {
     Unplug,
   ],
   dependency: [
-    "Service unavailable",
+    "Blocked service connection",
     "We’ll block new connections to the service.",
     "Features that need it may stop working.",
     CloudOff,
@@ -61,7 +64,7 @@ export function name(f: string) {
 export function outcome(value: string) {
   return (
     {
-      "Criteria violated": "Test failed",
+      "Criteria violated": "Some checks failed",
       "Criteria met": "Test passed",
       Inconclusive: "Not enough evidence",
       "Recovery failed": "Recovery check failed",
@@ -82,24 +85,158 @@ function feature(t: any, i: number) {
     "Check " + (i + 1)
   );
 }
+function scenario(t: any, f: string) {
+  const target = serviceLabel(t, t.target);
+  const search = t.routes?.includes("GET /api/v1/repos/search");
+  const db = ["postgres", "mysql", "mongo", "mariadb"].includes(
+    t.nodes?.[t.target]?.component,
+  );
+  const subject = search
+    ? "project search"
+    : !t.scope
+      ? "package tracking"
+      : "the app";
+  const slow = f === "latency";
+  const delay = slow ? "responds slowly" : "is unavailable";
+  const question = !t.scope
+    ? "Will tracking work if the carrier " + delay + "?"
+    : f === "intermittent"
+      ? "What happens if the connection keeps dropping?"
+      : f === "stall"
+        ? "What if " + target + " stops receiving data?"
+        : f === "dependency"
+          ? "What if the app can’t connect to " +
+            (db ? "its database" : target) +
+            "?"
+          : slow
+            ? "What if connecting to " + target + " takes longer?"
+            : "What if the connection to " + target + " drops?";
+  const action = !t.scope
+    ? slow
+      ? "Delay delivery estimates by 350 ms."
+      : "Make delivery estimates unavailable."
+    : f === "dependency" || f === "disconnect"
+      ? "Block new connections to " + target + "."
+      : slow
+        ? "Add 350 ms to each new connection to " + target + "."
+        : f === "stall"
+          ? "Pause data going to " + target + " for at least 2 seconds."
+          : "Block every other new connection, starting with the first.";
+  const risk = slow
+    ? "Replies may arrive late."
+    : f === "stall"
+      ? "Requests may time out."
+      : "Some requests may fail.";
+  const why =
+    search && db && t.routes.includes("GET /api/v1/version")
+      ? "Search needs the database. The version check may still work. We’ll compare both."
+      : slow
+        ? "We’ll check whether " +
+          subject +
+          " still responds within the time limit."
+        : !t.scope
+          ? "We’ll check whether people can still see their shipment details."
+          : "We’ll see whether " +
+            subject +
+            " still works and how it handles a lost connection.";
+  return { question, action, risk, why };
+}
+
+export function ApprovalStory({ s, t, repair, proposal }: any) {
+  const plan = repair ? s.plan : (proposal ?? s.plan);
+  const { question, action, risk, why } = scenario(t, plan.fault);
+  const before = repair ? s.experiment : s.baseline;
+  const others = (s.ranking || []).filter((x) => x.fault !== plan.fault);
+  const budgets = t.budgets || [];
+  const common =
+    budgets.length && new Set(budgets).size === 1 ? budgets[0] : null;
+  return (
+    <>
+      <h2>
+        {repair
+          ? "Would a saved delivery estimate keep tracking working?"
+          : question}
+      </h2>
+      <p>
+        {repair
+          ? "We’ll reuse an estimate for 30 seconds. It may be out of date, and first visits can still fail."
+          : why}
+      </p>
+      <ol className="preview-steps">
+        <li>
+          <b>{repair ? "Last test" : "Before the test"}</b>
+          <strong
+            className={
+              before?.valid && before.passed === before.total ? "good" : "warn"
+            }
+          >
+            {score(before)}
+          </strong>
+          {before?.rows?.map((r, i) => (
+            <small key={i}>
+              {feature(t, i)} · {r.error ? reply(r) : r.ms + " ms"}
+              {!common && budgets[i] ? " / " + budgets[i] + " ms" : ""}
+            </small>
+          ))}
+        </li>
+        <li>
+          <b>{repair ? "Retest once" : "If you approve"}</b>
+          {action}
+          <small>{risk}</small>
+        </li>
+        <li>
+          <b>After the test</b>We’ll remove the disruption and run the same
+          checks again.
+          <small>
+            {common
+              ? "Each reply must be correct and arrive within " +
+                common +
+                " ms."
+              : "We’ll compare each reply with its original limits."}
+          </small>
+        </li>
+      </ol>
+      <p className="scope-note">
+        {t.scope
+          ? "All traffic on this test route · Up to 8 seconds"
+          : "Carrier only · Up to 7 seconds"}
+        {plan.history_used ? " · AI used earlier findings" : ""}
+      </p>
+      {!repair && others.length > 0 && (
+        <details>
+          <summary>Other tests considered</summary>
+          {others.map((x) => (
+            <p key={x.fault}>
+              <b>{name(x.fault)}</b>{" "}
+              {scenario(t, x.fault).action} {scenario(t, x.fault).risk}
+            </p>
+          ))}
+        </details>
+      )}
+      <details>
+        <summary>Technical details and AI predictions</summary>
+        <TestDetails t={t} />
+        {[plan, ...others].map((x) => (
+          <p key={x.fault}>
+            <b>{name(x.fault)}</b>{" "}
+            {x.hypothesis} {x.reason}
+          </p>
+        ))}
+      </details>
+    </>
+  );
+}
 export function Scope({ t, f }: any) {
-  const managed = !t.scope;
-  const target =
-    t.nodes?.[t.target]?.component === "postgres" ? "PostgreSQL" : t.target;
+  const { action, risk } = scenario(t, f);
   return (
     <>
       <p>
-        {managed
-          ? (f === "latency"
-              ? "We’ll delay each delivery estimate by 350 ms."
-              : "We’ll make the delivery estimate unavailable.") +
-            " Tracking may slow down or fail."
-          : catalog[f]?.[1] + " " + catalog[f]?.[2]}
+        {action} {risk}
       </p>
       <small>
-        {managed
-          ? "Carrier only · Up to 7 seconds"
-          : "All traffic on the test route to " + target + " · Up to 8 seconds"}
+        {t.scope
+          ? "All traffic on this test route · Up to 8 seconds"
+          : "Carrier only · Up to 7 seconds"}
       </small>
     </>
   );
@@ -145,26 +282,53 @@ export function TestDetails({ t }: any) {
     </>
   );
 }
+function serviceLabel(t: any, id: string) {
+  const component = t.nodes?.[id]?.component;
+  if (component === "postgres") return "PostgreSQL";
+  if (component === "gitea" || id === "gitea") return "Gitea";
+  if (id === t.relay) return "Test relay";
+  return id;
+}
 export function MapView({ t, active, recovery }: any) {
   const [selected, pick] = useState(""),
     [big, expand] = useState(false);
-  if (!t) return <p>Connect to discover the authorized services.</p>;
+  if (!t || !Object.keys(t.nodes || {}).length)
+    return <p>No service details yet. Check the connector.</p>;
   const ids = Object.keys(t.nodes),
     focus = ids.includes(selected) ? selected : t.target;
-  const levels = new Map(ids.map((id) => [id, 0]));
+  // Compose and the connector may both report the same dependency.
+  const links = t.edges.filter(
+    (e, i, arr) =>
+      ids.includes(e.source) &&
+      ids.includes(e.target) &&
+      arr.findIndex(
+        (other) => other.source === e.source && other.target === e.target,
+      ) === i,
+  );
+  const levels = new Map<string, number>();
   const remaining = new Set(ids);
-  for (let l = 0; remaining.size; l++) {
+  for (let depth = 0; remaining.size; depth++) {
     const ready = [...remaining].filter(
-      (id) => !t.edges.some((e) => e.target === id && remaining.has(e.source)),
+      (id) => !links.some((e) => e.target === id && remaining.has(e.source)),
     );
     for (const id of ready.length ? ready : [...remaining]) {
-      levels.set(id, l);
+      levels.set(id, depth);
       remaining.delete(id);
     }
   }
-  const nodes = ids.map((id) => {
+  const ordered = [...levels.keys()];
+  const chain =
+    links.length === ids.length - 1 &&
+    ordered
+      .slice(1)
+      .every((id, i) =>
+        links.some((e) => e.source === ordered[i] && e.target === id),
+      );
+  const hit = (e) =>
+    e.target === t.target && (!t.relay || e.source === t.relay);
+  const nodes = ordered.map((id) => {
     const layer = levels.get(id),
-      group = ids.filter((k) => levels.get(k) === layer);
+      group = ordered.filter((k) => levels.get(k) === layer);
     const relay = id === t.relay || (!t.relay && id === "pilot-relay");
     const Icon = relay
       ? Route
@@ -173,58 +337,62 @@ export function MapView({ t, active, recovery }: any) {
           )
         ? Database
         : Server;
+    const status = relay
+      ? "Simulates problems"
+      : t.nodes[id].health === "offline"
+        ? "Unavailable"
+        : t.nodes[id].health === "healthy"
+          ? "Healthy"
+          : "Discovered";
+    const label = (
+      <>
+        <b>
+          <Icon />
+          {serviceLabel(t, id)}
+        </b>
+        <small>
+          {id === t.target ? (active ? "Testing now" : "Test target") : status}
+        </small>
+      </>
+    );
     return {
       id,
-      position: {
-        x: layer * 285,
-        y: (group.indexOf(id) - (group.length - 1) / 2) * 115,
-      },
+      position: { x: layer * 300, y: group.indexOf(id) * 130 },
+      width: 186,
+      height: 82,
       sourcePosition: Position.Right,
       targetPosition: Position.Left,
-      data: {
-        label: (
-          <>
-            <b>
-              <Icon size={16} />
-              {t.nodes[id].component === "postgres"
-                ? "PostgreSQL (" + id + ")"
-                : id}
-            </b>
-            <small>
-              {relay
-                ? "Testing infrastructure"
-                : t.nodes[id].health === "offline"
-                  ? "Unavailable"
-                  : t.nodes[id].health === "healthy"
-                    ? "Healthy"
-                    : "Discovered"}
-            </small>
-          </>
-        ),
-      },
-      className:
-        (focus === id ? "picked " : "") +
-        (id === t.target ? "target " : "") +
-        (relay ? "relay" : ""),
+      data: { label },
+      className: [
+        focus === id ? "picked" : "",
+        id === t.target ? "target" : "",
+        relay ? "relay" : "",
+      ].join(" "),
     };
   });
-  const edges = t.edges.map((e, i) => {
-    const hit =
-      active && e.target === t.target && (!t.relay || e.source === t.relay);
-    const color = hit ? "#be5615" : "#7389a6";
+  const edges = links.map((e, i) => {
+    const on = active && hit(e),
+      color = on ? "#be5615" : "#7389a6";
     return {
       ...e,
       id: String(i),
-      animated: !!hit,
-      label: e.kind,
+      animated: !!on,
+      label: hit(e) ? "Test route" : e.kind,
       markerEnd: { type: MarkerType.ArrowClosed, color },
-      style: {
-        stroke: color,
-        strokeWidth: 2,
-        strokeDasharray: e.kind === "inferred" ? "5 4" : undefined,
-      },
+      style: { stroke: color, strokeWidth: 2 },
     };
   });
+  const nodeButton = (n) => (
+    <button
+      type="button"
+      key={n.id}
+      className={"service " + n.className}
+      aria-pressed={n.id === focus}
+      onClick={() => pick(n.id)}
+    >
+      {n.data.label}
+    </button>
+  );
   return (
     <section className={big ? "expanded" : ""}>
       <header>
@@ -234,39 +402,66 @@ export function MapView({ t, active, recovery }: any) {
           {big ? "Close" : "Expand"}
         </button>
       </header>
-      <div className="map">
-        <ReactFlow
-          key={String(big) + ids.join()}
-          nodes={nodes}
-          edges={edges}
-          fitView
-          fitViewOptions={{ maxZoom: 1.15, padding: 0.2 }}
-          nodesDraggable={false}
-          nodesConnectable={false}
-          onNodeClick={(_, n) => pick(n.id)}
-        >
-          <Background color="#ced8e3" />
-          <Controls showInteractive={false} />
-        </ReactFlow>
+      <div className="paths">
+        {chain ? (
+          <div className="path">
+            {nodes.map((n, i) => (
+              <div className="hop" key={n.id}>
+                {i > 0 && (
+                  <ArrowRight
+                    className={active && n.id === t.target ? "warn" : ""}
+                  />
+                )}
+                {nodeButton(n)}
+              </div>
+            ))}
+          </div>
+        ) : (
+          <>
+            {links.map((e, i) => (
+              <div className="path" key={i}>
+                {nodeButton(nodes.find((n) => n.id === e.source))}
+                <ArrowRight className={active && hit(e) ? "warn" : ""} />
+                {nodeButton(nodes.find((n) => n.id === e.target))}
+              </div>
+            ))}
+            {nodes
+              .filter(
+                (n) => !links.some((e) => [e.source, e.target].includes(n.id)),
+              )
+              .map(nodeButton)}
+          </>
+        )}
       </div>
+      {big && (
+        <div className="map">
+          <ReactFlow
+            nodes={nodes}
+            edges={edges}
+            fitView
+            minZoom={0.1}
+            fitViewOptions={{ maxZoom: 1.15, padding: 0.2 }}
+            nodesDraggable={false}
+            nodesConnectable={false}
+            onNodeClick={(_, n) => pick(n.id)}
+          >
+            <Background color="#ced8e3" />
+            <Controls showInteractive={false} />
+          </ReactFlow>
+        </div>
+      )}
       <small>
-        Teal outline · Test target　 Dashed box · Test relay　 Discovered ·
-        Health unmeasured
-      </small>
-      <p>
-        <strong>{focus}</strong> ·{" "}
+        <strong>{serviceLabel(t, focus)}</strong> ·{" "}
         {focus === t.target || focus === t.relay
           ? t.faults.map(name).join(" / ")
-          : "No direct tests authorized"}{" "}
-        {active && " · Testing " + t.target}
-      </p>
-      {recovery && <p>Recovery checks · {score(recovery)}</p>}
+          : "No direct tests selected for this service"}
+      </small>
       {t.scope && (
         <small>
-          Only authorized services and reported links are visible. Other
-          dependencies may exist.
+          Only shared services are shown. Discovery does not confirm health.
         </small>
       )}
+      {recovery && <small>After the test · {score(recovery)}</small>}
     </section>
   );
 }
@@ -355,6 +550,9 @@ export function Comparison({ samples, t }: any) {
                     <small>
                       {/timeout/i.test(r.error) ? "Waited " : "Failed after "}
                       {r.ms} ms
+                      {t.budgets?.[i] && new Set(t.budgets).size > 1
+                        ? " / " + t.budgets[i] + " ms allowed"
+                        : ""}
                     </small>
                   ) : (
                     <>
@@ -378,7 +576,219 @@ export function Comparison({ samples, t }: any) {
     </div>
   );
 }
-export function Result({ s, t, replay, findingsFirst, followUp }: any) {
+function TestStory({ s, t }: any) {
+  const x = s.experiment,
+    after = s.recovery,
+    fault = s.plan?.fault;
+  const rows = x.rows;
+  const misses = rows.map((r, i) => (r.passed ? -1 : i)).filter((i) => i >= 0);
+  const slow = misses.length > 0 && misses.every((i) => rows[i].correct);
+  const target = serviceLabel(t, t.target) || "the service";
+  const database = ["postgres", "mysql", "mongo", "mariadb"].includes(
+    t.nodes?.[t.target]?.component,
+  );
+  const search = misses.some(
+    (i) => t.routes?.[i] === "GET /api/v1/repos/search",
+  );
+  const names = (pass: boolean) =>
+    [
+      ...new Set(
+        rows.flatMap((r, i) => (r.passed === pass ? [feature(t, i)] : [])),
+      ),
+    ]
+      .filter(
+        (label) =>
+          !rows.some((r, i) => r.passed !== pass && feature(t, i) === label),
+      )
+      .join(", ");
+  const failed = names(false),
+    worked = names(true);
+  const safe = after?.valid && after.passed === after.total;
+  const limits = misses.map((i) => t.budgets?.[i]);
+  const why = {
+    dependency: t.scope
+      ? "We blocked new connections to " + target + "."
+      : "We made the delivery service unavailable.",
+    disconnect: "We blocked new connections to " + target + ".",
+    intermittent: "We blocked every other new connection to " + target + ".",
+    stall: "We paused data going to " + target + ".",
+    latency:
+      slow && limits.every((ms) => ms && ms < 350) && new Set(limits).size === 1
+        ? "The added 350 ms delay alone exceeded the " +
+          limits[0] +
+          " ms limit."
+        : t.scope
+          ? "We added 350 ms to new connections to " + target + "."
+          : "We delayed each delivery estimate by 350 ms.",
+  }[fault];
+  const result = !x.valid
+    ? "We couldn’t verify the disruption."
+    : !misses.length
+      ? "All checks passed during the test."
+      : failed
+        ? failed +
+          (slow ? " took too long." : " failed.") +
+          (worked ? " " + worked + " still worked." : "")
+        : misses.length + " of " + rows.length + " checks failed.";
+  const impact = search
+    ? slow
+      ? "People may have to wait longer to find a project."
+      : "People may be unable to find a project through search."
+    : !t.scope
+      ? "People may struggle to track a package."
+      : slow
+        ? "People may have to wait for this feature."
+        : "People may see an error when using this feature.";
+  let next = "Test another scenario before drawing wider conclusions.";
+  if (!x.valid)
+    next =
+      "Check that requests went through the test route, then repeat the test.";
+  else if (!after)
+    next = "Check that the connection is back before running another test.";
+  else if (!safe)
+    next =
+      "Pause testing. Restore the connection and repeat the normal checks.";
+  else if (s.verification || s.prior_rows)
+    next = "Check the repeat test below to see whether the change helped.";
+  else if (misses.length) {
+    if (s.supported)
+      next =
+        "Try showing the last known delivery estimate. Warn people it may be out of date.";
+    else if (database || fault === "dependency" || fault === "stall")
+      next =
+        slow || rows.some((r) => /timeout/i.test(r.error))
+          ? "Limit how long the app waits. If it takes too long, show a retry option."
+          : search && database
+            ? "If the database is unavailable, show “Search is temporarily unavailable” with a Retry button."
+            : "Handle the outage with a clear message and a retry option.";
+    else if (slow)
+      next =
+        "Check where the delay starts. This simulated delay alone doesn’t show a bug in the app.";
+    else
+      next =
+        "Check that the app offers a retry when the connection returns. A blocked connection alone doesn’t prove a bug.";
+  }
+  return (
+    <>
+      <p className="takeaway">{result}</p>
+      {t.budgets?.length > 0 && new Set(t.budgets).size === 1 && (
+        <small>Time limit per check · {t.budgets[0]} ms</small>
+      )}
+      <div
+        className="check-matrix"
+        style={{ "--rows": rows.length + 1 } as React.CSSProperties}
+      >
+        {["Before", "During", "After"].map((label, j) => {
+          const m = [s.baseline, x, after][j];
+          return (
+            <div className="phase" key={label}>
+              <div className="phase-title">
+                {label}
+                <small>{score(m)}</small>
+              </div>
+              {rows.map((_, i) => {
+                const r = m?.rows[i];
+                if (!r)
+                  return (
+                    <div className="reading" key={i}>
+                      No result
+                    </div>
+                  );
+                const Icon = r.passed ? CircleCheck : CircleX;
+                const label =
+                  !r.correct && r.status >= 400 && !r.error
+                    ? "Error " + r.status
+                    : reply(r);
+                return (
+                  <div
+                    key={i}
+                    className={
+                      "reading " +
+                      (!m.valid ? "unknown" : r.passed ? "pass" : "miss")
+                    }
+                  >
+                    <small>{feature(t, i)}</small>
+                    <b>
+                      <Icon />
+                      {label}
+                    </b>
+                    <small>
+                      {r.error ? "Waited " : ""}
+                      {r.ms} ms
+                      {t.budgets?.[i] && new Set(t.budgets).size > 1
+                        ? " / " + t.budgets[i] + " ms allowed"
+                        : ""}
+                    </small>
+                  </div>
+                );
+              })}
+            </div>
+          );
+        })}
+      </div>
+      <div className="story">
+        {x.valid && why && (
+          <div>
+            <b>What we tested</b>
+            <span>{why}</span>
+          </div>
+        )}
+        {x.valid && !!misses.length && (
+          <div>
+            <b>Why it failed</b>
+            <span>
+              {search && database && !slow
+                ? "Search needs the database. The error suggests it couldn’t fetch the project list."
+                : slow
+                  ? "The reply was correct but arrived too late."
+                  : misses.every((i) => rows[i].error && !rows[i].status)
+                    ? "No reply reached the test app."
+                    : misses.some((i) => rows[i].status >= 500)
+                      ? "The server returned an error instead of the expected data."
+                      : "The reply didn’t match what the app was expected to return."}
+            </span>
+          </div>
+        )}
+        {x.valid && !!misses.length && (
+          <div>
+            <b>Possible impact</b>
+            <span>{impact}</span>
+          </div>
+        )}
+        <div>
+          <b>After the test</b>
+          <span>
+            {safe
+              ? misses.length
+                ? s.verification || s.replay_of || s.prior_rows
+                  ? "All checks passed again. See the repeat test below."
+                  : "All checks passed again. A fix still needs a separate test."
+                : "All checks still passed."
+              : !after
+                ? "Recovery hasn’t been measured."
+                : after.valid
+                  ? "Some checks still failed."
+                  : "We couldn’t confirm recovery."}
+          </span>
+        </div>
+        <div>
+          <b>
+            {misses.length &&
+            safe &&
+            x.valid &&
+            !s.verification &&
+            !s.prior_rows
+              ? "Suggested fix"
+              : "Next step"}
+          </b>
+          <span>{next}</span>
+        </div>
+      </div>
+    </>
+  );
+}
+
+export function Result({ s, t, replay, followUp }: any) {
   const f = s.finding,
     x = s.experiment,
     v = s.verification;
@@ -387,7 +797,7 @@ export function Result({ s, t, replay, findingsFirst, followUp }: any) {
     return (
       <section>
         <header>
-          <h2>{s.decision ? name(s.plan?.fault) : "Before the test"}</h2>
+          <h2>{s.mode === "quick" ? "Quick check" : s.decision ? name(s.plan?.fault) : "Before the test"}</h2>
           <b>{s.decision || score(s.baseline)}</b>
         </header>
         {!s.decision &&
@@ -398,48 +808,23 @@ export function Result({ s, t, replay, findingsFirst, followUp }: any) {
           ))}
       </section>
     );
-  const evidence = (
-    <>
-      <Routes t={t} />
-      <Comparison
-        t={t}
-        samples={[
-          ["Before", s.baseline],
-          ["During the test", x],
-          ["After", s.recovery],
-        ]}
-      />
-    </>
-  );
-  const missed = x.rows.findIndex((r) => !r.passed);
-  const search = t.routes?.[missed] === "GET /api/v1/repos/search";
   return (
     <section>
       <header>
         <h2>{name(s.plan?.fault) || "Test results"}</h2>
         <b className={x.valid && x.passed === x.total ? "good" : "warn"}>
-          {outcome(s.outcome)}
+          {!x.valid
+            ? "Unconfirmed"
+            : x.passed === x.total
+              ? "All checks passed"
+              : x.passed > 0
+                ? "Partial failure"
+                : x.rows.every((r) => r.correct)
+                  ? "Too slow"
+                  : "No checks passed"}
         </b>
       </header>
-      <p className="takeaway">{summary(s)}</p>
-      {findingsFirst ? (
-        <details>
-          <summary>See all three checks</summary>
-          {evidence}
-        </details>
-      ) : (
-        evidence
-      )}
-      {x.valid && missed >= 0 && (
-        <p>
-          {search
-            ? "People might have trouble finding repositories."
-            : !t.scope
-              ? "People might struggle to track a package."
-              : "People using this feature may see a delay or an error."}{" "}
-          This was a test.
-        </p>
-      )}
+      <TestStory s={s} t={t} />
       <details>
         <summary>Check details</summary>
         <TestDetails t={t} />
@@ -483,25 +868,6 @@ export function Result({ s, t, replay, findingsFirst, followUp }: any) {
                 <button onClick={followUp}>Review in planner →</button>
               )}
             </article>
-          )}
-          {f.recommendation && (
-            <>
-              <h3>What to do next</h3>
-              <p>
-                {f.recommendation.length <= 145 &&
-                !/pilot-relay|probe|transient|latency|endpoint|staging.json/i.test(
-                  f.recommendation,
-                )
-                  ? f.recommendation
-                  : !x.valid
-                    ? "Check the test setup before trying again."
-                    : s.supported
-                      ? "Try saving recent delivery estimates, then repeat the test."
-                      : missed < 0
-                        ? "Try another test to check a different risk."
-                        : "Review the failed checks with your team before making changes."}
-              </p>
-            </>
           )}
           <details>
             <summary>AI explanation and possible fixes</summary>

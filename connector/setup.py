@@ -16,6 +16,17 @@ def main():
     target = input("Dedicated staging service name: ")
     if target not in cfg["services"] or "pilot-relay" in cfg["services"]:
         raise ValueError("Unknown service or pilot-relay already exists")
+    dependencies = list(cfg["services"][target].get("depends_on", {}))
+    if dependencies:
+        print("Declared dependencies for a separate staging review:", ", ".join(dependencies))
+    available = [dep for dep in dependencies
+                 if cfg["services"][dep].get("labels", {}).get("chaospilot.environment") == "staging"]
+    visible = []
+    if available:
+        print("Already marked as staging:", ", ".join(available))
+        visible = input("Include which names on the shared map? Space separated, blank for none: ").split()
+        if not set(visible) <= set(available):
+            raise ValueError("Only listed staging dependencies may be shared")
     project = input("Staging project name: ")
     port = int(input("Internal HTTP port: "))
     if not 0 < port < 65536:
@@ -26,22 +37,31 @@ def main():
     expected = input("Expected response substring (optional): ") or None
     budget = int(input("Latency budget in ms [250]: ") or "250")
     relay = Path(__file__).with_name("relay.py").resolve()
+    checks = []
+    while True:
+        if not path.startswith("/") or path.startswith("//") or any(c in path for c in "?#"):
+            raise ValueError("Use a local path without query parameters or fragments")
+        checks.append(dict(service="pilot-relay", url="http://127.0.0.1:18980" + path,
+                           contains=expected, max_ms=budget))
+        if len(checks) == 6:
+            break
+        path = input("Another safe GET path, or Return to finish: ").strip()
+        if not path:
+            break
+        expected = input("Expected text (optional): ") or None
+        budget = int(input("Time limit in ms [250]: ") or "250")
+    faults = ["latency", "disconnect"]
+    if len(checks) >= 2 and input("Allow alternating connection drops? [y/N] ").lower() == "y":
+        faults.append("intermittent")
     policy = Policy(
         environment="staging",
         project=project,
-        services=[target, "pilot-relay"],
+        services=[target, "pilot-relay", *visible],
         target=target,
         relay="pilot-relay",
         control="http://127.0.0.1:18981",
-        faults=["latency", "disconnect"],
-        probes=[
-            dict(
-                service="pilot-relay",
-                url="http://127.0.0.1:18980" + path,
-                contains=expected,
-                max_ms=budget,
-            )
-        ],
+        faults=faults,
+        probes=checks,
     )
     labels = {"chaospilot.environment": "staging"}
     overlay = {

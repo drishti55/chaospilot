@@ -656,7 +656,7 @@ class Run:
                 create_connected_server_and_client_session(self.tools()) as client,
             ):
                 self.client = client
-                self.model = model or ChatOpenAI(
+                self.model = None if self.state.get("mode") == "quick" else model or ChatOpenAI(
                     model=os.getenv("MODEL", "openai/gpt-oss-120b"),
                     api_key=os.getenv("MODEL_KEY") or os.environ["GROQ_API_KEY"],
                     base_url=os.getenv("MODEL_URL", "https://api.groq.com/openai/v1"),

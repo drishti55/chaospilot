@@ -40,6 +40,30 @@ class ModelText(Schema):
         return value
 
 
+class ServiceAdvice(ModelText):
+    service: str = Field(max_length=128)
+    purpose: str = Field(max_length=150)
+    question: str = Field(max_length=160)
+
+
+class Coverage(ModelText):
+    services: list[ServiceAdvice] = Field(min_length=1, max_length=6)
+    missing_check: str = Field(max_length=160)
+
+
+def validated_coverage(topology, advice):
+    allowed = set(topology["nodes"]) - {topology.get("relay")}
+    rows = []
+    for item in advice["services"]:
+        name = item["service"]
+        if name in allowed:
+            allowed.remove(name)
+            rows.append({**item, "target": name == topology["target"]})
+    if not rows:
+        return None
+    return dict(services=rows, missing_check=advice["missing_check"])
+
+
 class Option(ModelText):
     fault: StagingFault
     hypothesis: str = Field(max_length=450)
@@ -249,6 +273,8 @@ class Investigation(Run):
         data["available_repair"] = (
             cache_policy if self.managed else "Manual review only"
         )
+        if schema is not Coverage and self.state.get("coverage"):
+            data["advisory_service_review"] = self.state["coverage"]
         if schema is Selection and self.history:
             if "previous" not in self.state:
                 self.state["previous"] = (await self.tool("recent_findings"))[
@@ -286,8 +312,25 @@ class Investigation(Run):
             return update(
                 "Baseline measured",
                 baseline=b,
-                status="Running" if healthy(b) else "Baseline failed",
+                status=("Completed" if s.get("mode") == "quick" else "Running") if healthy(b) else "Baseline failed",
             )
+
+        async def understand(s):
+            topology = s["topology"]
+            if self.managed or self.prior or not topology.get("nodes"):
+                return s
+            self.stage("Matching services to features")
+            advice = await self.reason(
+                "Service analyst",
+                "Inspect configuration and baseline. Prioritize services worth testing. "
+                "Use exact node names, omit the relay and include the target first. "
+                "Describe each likely purpose and one concrete question about a feature users rely on. "
+                "Use only visible components and routes. Flag uncertain roles. "
+                "Suggest one missing read-only feature check in plain language. "
+                "Do not invent paths, failures or permission to test another service.",
+                Coverage,
+            )
+            return update("Services reviewed", coverage=validated_coverage(topology, advice))
 
         async def plan(s):
             if self.prior:
@@ -302,7 +345,7 @@ class Investigation(Run):
             self.stage("Comparing permitted tests")
             result = await self.reason(
                 "System analyst",
-                "Propose a prediction for each remaining selected test, or each permitted fault when the queue is empty. Rank by which question remains unresolved after earlier_in_this_run. Cite measured route, status and timing when explaining a changed priority. Distinguish the caller from the relay target. New connection faults may miss pooled connections. Score information gain, impact and prior confidence from 0 to 1 given the objective. Explain the expected impact, uncertainty, and usefulness with fresh evidence. Set history_used true only if prior findings influenced this prediction and identify the hint in reason. Never infer intermittent behavior from isolated samples. A probe budget is a scoring rule, not a client timeout.",
+                "Use advisory_service_review to prioritize user-facing impact within the authorized target. Propose a prediction for each remaining selected test, or each permitted fault when the queue is empty. Rank by which question remains unresolved after earlier_in_this_run. Cite measured route, status and timing when explaining a changed priority. Distinguish the caller from the relay target. New connection faults may miss pooled connections. Score information gain, impact and prior confidence from 0 to 1 given the objective. Explain the expected impact, uncertainty, and usefulness with fresh evidence. Set history_used true only if prior findings influenced this prediction and identify the hint in reason. Never infer intermittent behavior from isolated samples. A probe budget is a scoring rule, not a client timeout.",
                 Selection,
             )
             ranked = {}
@@ -490,6 +533,7 @@ class Investigation(Run):
             return update("Next test", phase="Checking normal behavior")
 
         for name, fn in dict(
+            understand=understand,
             survey=survey,
             plan=plan,
             approve=gate("experiment"),
@@ -502,7 +546,14 @@ class Investigation(Run):
         ).items():
             graph.add_node(name, fn)
         graph.add_edge(START, "survey")
-        for a, b in [("survey", "plan"), ("plan", "approve"), ("finish", "survey")]:
+        graph.add_conditional_edges(
+            "survey",
+            lambda s: END if s["status"] != "Running" else (
+                "plan" if s.get("results") else "understand"
+            ),
+        )
+        graph.add_edge("understand", "plan")
+        for a, b in [("plan", "approve"), ("finish", "survey")]:
             graph.add_conditional_edges(
                 a, lambda s, dest=b: dest if s["status"] == "Running" else END
             )

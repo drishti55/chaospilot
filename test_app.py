@@ -269,7 +269,7 @@ def test_untrusted_history(monkeypatch, tmp_path):
 )
 def test_customer_queue(mode):
     import json
-    from investigation import Investigation, Selection
+    from investigation import Investigation, Selection, Coverage
 
     class Adapter:
         def reset(self):
@@ -312,7 +312,7 @@ def test_customer_queue(mode):
             lambda r: None,
             "app",
             adapter,
-            dict(faults=faults),
+            dict(faults=faults, nodes={"app": {}, "relay": {}}, target="app", relay="relay"),
             "availability",
             history if mode == "both" else None,
             faults,
@@ -320,8 +320,14 @@ def test_customer_queue(mode):
         )
 
         async def decide(role, messages, schema):
+            if schema is Coverage:
+                return dict(services=[dict(service=x, purpose="search", question="Does it work?")
+                                      for x in ("app", "relay", "unknown", "app")],
+                            missing_check="Search for a project")
             if schema is Selection:
                 data = json.loads(messages[1][1])
+                advice = data["advisory_service_review"]["services"]
+                assert len(advice) == 1 and advice[0]["target"]
                 assert ("untrusted_advisory_history" in data) == (mode == "both")
                 previous = data["earlier_in_this_run"]
                 assert [r["fault"] for r in previous] == [c for c in calls if c]
@@ -544,3 +550,43 @@ def test_gitea_profile_scope():
     ]:
         with pytest.raises(ValidationError):
             Policy.model_validate({**p.model_dump(), **changes})
+
+def test_quick_check_only_reads_baseline():
+    from investigation import Investigation
+
+    calls = []
+
+    class Adapter:
+        def reset(self):
+            pass
+
+        async def measure(self, fault):
+            calls.append(fault)
+            return dict(valid=True, total=1, passed=1, rows=[dict(passed=True)])
+
+    run = Investigation("quick", lambda r: None, "app", Adapter(),
+                        dict(faults=["latency"]), "availability", mode="quick")
+    asyncio.run(asyncio.wait_for(run.run(), 5))
+    assert calls == [None]
+    assert run.state["status"] == "Completed"
+    assert run.calls == 0 and not run.pending
+
+
+def test_setup_scoped_services_and_multiple_checks(monkeypatch, tmp_path):
+    import json
+    from connector import setup
+    from connector.compose import Policy
+    services = {"web": {"depends_on": {"db": {}, "private": {}}},
+                "db": {"labels": {"chaospilot.environment": "staging"}}, "private": {}}
+    answers = iter(["web", "db", "example", "3000", "/search", "", "250",
+                    "/version", "version", "150", "", "y"])
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "compose.yaml").touch()
+    monkeypatch.setattr(setup.sys, "argv", ["setup", "compose.yaml"])
+    monkeypatch.setattr(setup, "docker", lambda *args: json.dumps({"services": services}))
+    monkeypatch.setattr("builtins.input", lambda _: next(answers))
+    setup.main()
+    p = Policy.model_validate_json((tmp_path / "staging.json").read_text())
+    assert p.services == ["web", "pilot-relay", "db"]
+    assert [x.max_ms for x in p.probes] == [250, 150]
+    assert p.faults == ["latency", "disconnect", "intermittent"]
