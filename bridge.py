@@ -4,7 +4,7 @@ import asyncio
 import secrets
 import time
 from fastapi import HTTPException
-from connector.bridge import Command, Inventory, Result, Strict
+from connector.bridge import Bundle, Command, Inventory, Result, Strict
 
 connections = {}
 
@@ -24,7 +24,9 @@ class Delivery(Receipt):
 
 class Link:
     def __init__(self, inventory):
-        self.info = inventory
+        routes = inventory.profiles if isinstance(inventory, Bundle) else [inventory]
+        self.profiles = {r.scope: r for r in routes}
+        self.info = routes[0]
         self.lease = secrets.token_urlsafe(32)
         self.until = time.monotonic() + 3600
         self.seen = time.monotonic()
@@ -34,40 +36,46 @@ class Link:
     def online(self):
         return time.monotonic() < self.until and time.monotonic() - self.seen < 15
 
-    def topology(self):
+    def topology(self, scope=None):
+        info = self.profiles[scope] if scope else self.info
         return dict(
-            scope=self.info.scope,
-            relay=self.info.relay,
-            routes=self.info.routes,
-            budgets=self.info.budgets,
+            scope=info.scope,
+            relay=info.relay,
+            routes=info.routes,
+            budgets=info.budgets,
             nodes={
-                s: {"health": "discovered", "component": self.info.components.get(s)}
-                for s in self.info.services
+                s: {"health": "discovered", "component": info.components.get(s)}
+                for s in info.services
             },
-            edges=[e.model_dump() for e in self.info.edges]
+            edges=[e.model_dump() for e in info.edges]
             + (
                 [
                     dict(
-                        source=self.info.relay,
-                        target=self.info.target,
+                        source=info.relay,
+                        target=info.target,
                         kind="test route",
                     )
                 ]
-                if self.info.relay
+                if info.relay
                 else []
             ),
-            target=self.info.target,
-            faults=self.info.faults,
-            workload=f"Local read-only checks · budgets in ms {self.info.budgets}",
+            target=info.target,
+            faults=info.faults,
+            workload=f"Local read-only checks · budgets in ms {info.budgets}",
         )
 
     def reset(self):
         self.job = None
 
     async def measure(self, fault):
-        if not self.online() or self.job or (fault and fault not in self.info.faults):
+        multi = len(self.profiles) > 1
+        info = (
+            self.profiles[self.run.state["topology"]["scope"]] if multi else self.info
+        )
+        if not self.online() or self.job or (fault and fault not in info.faults):
             raise RuntimeError("Connector unavailable")
         self.job = Command(
+            scope=info.scope if multi else None,
             id=secrets.token_hex(16),
             run=self.run.id,
             expires=time.time() + 35,
@@ -79,8 +87,8 @@ class Link:
             async with asyncio.timeout(35):
                 data = await self.future
             rows = data.rows
-            if len(rows) != len(self.info.budgets) or any(
-                x.probe != i or x.passed != (x.correct and x.ms <= self.info.budgets[i])
+            if len(rows) != len(info.budgets) or any(
+                x.probe != i or x.passed != (x.correct and x.ms <= info.budgets[i])
                 for i, x in enumerate(rows)
             ):
                 raise ValueError("Probe mismatch")
@@ -99,7 +107,9 @@ def exchange(uid, action, body):
         for key, old in list(connections.items()):
             if not old.online():
                 connections.pop(key, None)
-        connections[uid] = link = Link(Inventory.model_validate(body))
+        connections[uid] = link = Link(
+            (Bundle if "profiles" in body else Inventory).model_validate(body)
+        )
         return dict(lease=link.lease)
     msg = {"poll": Poll, "ack": Receipt, "active": Receipt, "result": Delivery}[
         action
@@ -114,7 +124,11 @@ def exchange(uid, action, body):
     job = link.job
     ready = job and job.expires > time.time() and not link.future.done()
     if action == "poll":
-        return job.model_dump() if ready and not link.ack else {}
+        return (
+            job.model_dump(exclude={"scope"} if job.scope is None else set())
+            if ready and not link.ack
+            else {}
+        )
     match = bool(ready and msg.id == job.id and msg.run == job.run)
     if action == "active":
         return dict(active=match and link.ack)

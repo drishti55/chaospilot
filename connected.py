@@ -200,6 +200,9 @@ def install(app, meta, db, runs, active):
             last_seen=(datetime.now(UTC).timestamp() - (time.monotonic() - link.seen))
             if link
             else None,
+            targets=[link.topology(k) for k in link.profiles]
+            if link and link.online()
+            else [],
             topology=link.topology() if link and link.online() else None,
         )
 

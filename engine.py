@@ -678,7 +678,7 @@ class Run:
         self.start = now()
         try:
             async with (
-                asyncio.timeout(600),
+                asyncio.timeout(min(3300, 600 * len(getattr(self, "targets", [None])))),
                 create_connected_server_and_client_session(self.tools()) as client,
             ):
                 self.client = client

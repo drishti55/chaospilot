@@ -82,8 +82,9 @@ def clean_request(text):
 
 
 class Plan(Schema):
+    scopes: list[str] = Field(default_factory=list, max_length=6)
     request_text: str = Field(default="", max_length=500)
-    tests: list[StagingFault] = Field(default_factory=list, max_length=3)
+    tests: list[StagingFault] = Field(default_factory=list, max_length=5)
     memory: StrictBool = False
     mode: Literal["guided", "custom", "quick", "describe"] = "guided"
 
@@ -266,7 +267,6 @@ def recent_findings(owner, application, objective, scope):
             runs.c.status == "Completed",
             state["application"].as_string() == application,
             state["objective"].as_string() == objective,
-            state["topology"]["scope"].as_string() == scope,
         )
         .order_by(runs.c.created.desc(), runs.c.id.desc())
         .limit(3)
@@ -275,7 +275,11 @@ def recent_findings(owner, application, objective, scope):
     with db.connect() as c:
         for report in c.scalars(query):
             for item in reversed(report.get("results") or [report]):
-                if item.get("finding") and item.get("plan"):
+                if (
+                    item.get("topology", report["topology"]).get("scope") == scope
+                    and item.get("finding")
+                    and item.get("plan")
+                ):
                     records.append(
                         dict(
                             fault=item["plan"]["fault"],
@@ -336,7 +340,20 @@ async def start(
         info = await resolve(req, application)
         if not info["online"]:
             raise HTTPException(409, "Connect the staging worker first.")
-        allowed = info["topology"]["faults"]
+        catalog = {t["scope"]: t for t in info.get("targets", [])}
+        requested = [prior["topology"]["scope"]] if prior else plan.scopes
+        if (
+            len(requested) != len(set(requested))
+            or not set(requested) <= catalog.keys()
+            or (len(catalog) > 1 and not requested)
+        ):
+            raise HTTPException(
+                409,
+                "Select connected routes again. Replay requires the original staging policy.",
+            )
+        targets = [catalog[k] for k in requested] or [info["topology"]]
+        info["topology"] = targets[0]
+        allowed = {f for t in targets for f in t["faults"]}
         if (
             len(set(plan.tests)) != len(plan.tests)
             or not set(plan.tests) <= set(allowed)
@@ -353,7 +370,7 @@ async def start(
         application
         and application != "parcel"
         and any(
-            r.state.get("topology", {}).get("scope") == info["topology"]["scope"]
+            set(getattr(r, "targets", {})) & {t.get("scope") for t in targets}
             for r in active.values()
         )
     ):
@@ -382,7 +399,6 @@ async def start(
             if application == "parcel"
             else bridge.connections[application]
         )
-        scope = info["topology"].get("scope")
         r = Investigation(
             id,
             save,
@@ -390,11 +406,16 @@ async def start(
             adapter,
             info["topology"],
             objective,
-            history=(lambda: recent_findings(owner, application, objective, scope))
+            history=(
+                lambda: recent_findings(
+                    owner, application, objective, r.state["topology"].get("scope")
+                )
+            )
             if plan.memory and not prior
             else None,
             selected=[prior["plan"]["fault"]] if prior else plan.tests,
             mode=plan.mode,
+            targets=targets,
         )
         if plan.mode == "describe":
             r.state["request_text"] = plan.request_text

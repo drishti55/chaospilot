@@ -31,14 +31,28 @@ async def main():
         help="Share reviewed public probe paths with dashboard and model",
     )
     parser.add_argument("--publish", help="Dashboard application URL")
+    parser.add_argument(
+        "--also",
+        action="append",
+        default=[],
+        help="Additional relay policy for this staging application",
+    )
     args = parser.parse_args()
+    if args.also and (not args.connect or len(args.also) > 5):
+        parser.error("--also requires --connect and allows five additional policies")
     policy = Policy.model_validate_json(Path(args.policy).read_text())
     adapter = Compose(policy, args.manifest)
     adapter.overlays = args.overlay
     if args.connect:
         from .bridge import serve
 
-        return await serve(adapter, args.connect, args.share_paths)
+        extra = [
+            Compose(Policy.model_validate_json(Path(path).read_text()), args.manifest)
+            for path in args.also
+        ]
+        for other in extra:
+            other.overlays = args.overlay
+        return await serve(adapter, args.connect, args.share_paths, extra)
     from .review import inspect_repo, patch
 
     if args.source and not (args.repo and args.ai):

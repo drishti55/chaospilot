@@ -88,24 +88,32 @@ class Result(Strict):
     stalled_chunks: int
 
 
+class Bundle(Strict):
+    profiles: list[Inventory] = Field(min_length=2, max_length=6)
+
+    @model_validator(mode="after")
+    def check(self):
+        routes = self.profiles
+        if (
+            len({r.scope for r in routes}) != len(routes)
+            or len({r.relay for r in routes if r.relay}) != len(routes)
+            or any(set(r.services) != set(routes[0].services) for r in routes)
+        ):
+            raise ValueError(
+                "Use unique policies and relays within one Compose deployment"
+            )
+        return self
+
+
 class Command(Strict):
+    scope: str | None = None
     id: str
     run: str
     expires: float
     fault: StagingFault | None
 
 
-async def serve(adapter, url, share_paths=False):
-    u = urlsplit(url)
-    if (
-        u.username
-        or u.query
-        or u.fragment
-        or not (
-            u.scheme == "https" or (u.scheme == "http" and u.hostname == "127.0.0.1")
-        )
-    ):
-        raise ValueError("Use the dashboard HTTPS application URL or local loopback")
+def describe(adapter, share_paths):
     p = adapter.p
     if any(x.method not in ("GET", "HEAD") for x in p.probes) or p.log_services:
         raise ValueError("Browser mode requires read-only probes and log_services=[]")
@@ -140,6 +148,35 @@ async def serve(adapter, url, share_paths=False):
         )
     else:
         print("Review local endpoints in the policy file before connecting.")
+    return inventory, topology
+
+
+async def serve(adapter, url, share_paths=False, additional=()):
+    u = urlsplit(url)
+    if (
+        u.username
+        or u.query
+        or u.fragment
+        or not (
+            u.scheme == "https" or (u.scheme == "http" and u.hostname == "127.0.0.1")
+        )
+    ):
+        raise ValueError("Use the dashboard HTTPS application URL or local loopback")
+    p = adapter.p
+    adapters = [adapter, *additional]
+    if any(x.p.project != p.project for x in adapters):
+        raise ValueError("Policies must share a staging project")
+    entries = [describe(x, share_paths) for x in adapters]
+    inventory = (
+        Bundle(profiles=[i for i, _ in entries]) if additional else entries[0][0]
+    )
+    bindings = {i.scope: (x, t) for x, (i, t) in zip(adapters, entries)}
+    if any(
+        {k: n["container"] for k, n in t["nodes"].items()}
+        != {k: n["container"] for k, n in entries[0][1]["nodes"].items()}
+        for _, t in entries[1:]
+    ):
+        raise ValueError("Different containers across policies")
     print(
         "Authorize browser-triggered GET/HEAD probes and listed relay faults for up to one hour. Service names, budgets and measurements go to the dashboard and its hosted model. No logs or bodies."
     )
@@ -157,7 +194,7 @@ async def serve(adapter, url, share_paths=False):
         try:
             registration = await post("register", **payload)
         except httpx.HTTPStatusError as exc:
-            if share_paths or exc.response.status_code != 422:
+            if additional or share_paths or exc.response.status_code != 422:
                 raise
             # Older brokers reject the optional topology fields.
             payload.pop("components")
@@ -174,6 +211,15 @@ async def serve(adapter, url, share_paths=False):
                 await asyncio.sleep(1.5)
                 continue
             job = Command.model_validate(reply)
+            scope = (
+                job.scope
+                if additional or job.scope is not None
+                else entries[0][0].scope
+            )
+            if scope not in bindings:
+                raise ValueError("Unknown test route")
+            adapter, topology = bindings[scope]
+            p = adapter.p
             if (
                 job.id in seen
                 or not 0 < job.expires - time.time() <= 45

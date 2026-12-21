@@ -945,3 +945,91 @@ def test_session_key_override(monkeypatch):
     assert run.model["api_key"] == "workspace"
     api.session_keys["user"] = (time.time() - 1, key)
     assert not user.get(path).json()["personal"] and not api.session_keys
+
+
+@pytest.mark.parametrize("mode", ["guided", "describe", "halt", "quick"])
+def test_application_routes(mode):
+    from investigation import Investigation, RouteIntent, Selection
+    from connector.bridge import Bundle, Inventory
+    from bridge import Link
+
+    profiles = [
+        Inventory(
+            scope=k * 64,
+            services=["app", "web", "api"],
+            target="app",
+            relay=name,
+            faults=["latency"],
+            edges=[],
+            budgets=[250],
+        )
+        for k, name in zip("ab", ("web", "api"))
+    ]
+    with pytest.raises(ValueError):
+        Bundle(profiles=[profiles[0], profiles[0]])
+    link = Link(Bundle(profiles=profiles))
+    routes = [link.topology(k) for k in link.profiles]
+
+    async def check():
+        calls = []
+
+        async def measure(fault):
+            calls.append((run.state["topology"]["relay"], fault))
+            ok = not fault and not (mode == "halt" and len(calls) == 3)
+            return dict(
+                valid=True,
+                passed=int(ok),
+                total=1,
+                rows=[
+                    dict(
+                        probe=0,
+                        status=200,
+                        correct=True,
+                        ms=1 if ok else 400,
+                        passed=ok,
+                    )
+                ],
+            )
+
+        async def reason(role, task, schema):
+            if schema is RouteIntent:
+                return dict(
+                    tests=[
+                        dict(relay=k, fault="latency", reason="delay")
+                        for k in ("unknown", "api", "web")
+                    ],
+                    unsupported=None,
+                )
+            if schema is Selection:
+                return dict(candidates=[])
+
+        run = Investigation(
+            "r",
+            lambda _: None,
+            "app",
+            SimpleNamespace(measure=measure, reset=lambda: None),
+            routes[0],
+            "availability",
+            mode="custom" if mode == "halt" else mode,
+            targets=routes,
+        )
+        run.reason = reason
+        task = asyncio.create_task(run.run(object()))
+        expected = {"halt": ["web"], "quick": [], "describe": ["api", "web"]}.get(
+            mode, ["web", "api"]
+        )
+        for i, relay in enumerate(expected):
+            while not run.pending and not task.done():
+                await asyncio.sleep(0.005)
+            assert run.pending and calls[-1] == (relay, None)
+            assert len([f for _, f in calls if f]) == i
+            run.pending = None
+            run.answer.put_nowait(True)
+        await task
+        assert run.state["status"] == ("Paused" if mode == "halt" else "Completed")
+        assert [r["topology"]["relay"] for r in run.state["results"]] == expected
+        assert [r for r, f in calls if f] == expected
+        if mode == "quick":
+            assert calls == [("web", None), ("api", None)]
+
+    asyncio.run(asyncio.wait_for(check(), 10))

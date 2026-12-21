@@ -75,6 +75,14 @@ class TestIntent(ModelText):
     unsupported: str | None = Field(max_length=400)
 
 
+class RouteRequest(RequestedTest):
+    relay: str
+
+
+class RouteIntent(TestIntent):
+    tests: list[RouteRequest] = Field(max_length=18)
+
+
 class Option(ModelText):
     fault: StagingFault
     hypothesis: str = Field(max_length=450)
@@ -121,12 +129,14 @@ class Investigation(Run):
         history=None,
         selected=None,
         mode="guided",
+        targets=None,
     ):
         super().__init__(id, save, adapter)
         self.managed = isinstance(adapter, Parcel)
         if not self.managed:
             adapter.run = self
         self.state.update(application=uid, objective=objective, topology=topology)
+        self.targets = {t.get("scope"): t for t in targets or [topology]}
         self.replayed = False
         self.prior = None
         self.history = history
@@ -138,6 +148,20 @@ class Investigation(Run):
             queue=[dict(fault=f, status="Selected") for f in selected or []],
             phase="Checking normal behavior",
         )
+
+        if len(self.targets) > 1 and mode in ("guided", "custom"):
+            self.state["queue"] = [
+                dict(
+                    scope=t["scope"],
+                    relay=t["relay"],
+                    target=t["target"],
+                    fault=f,
+                    status="Selected",
+                )
+                for t in self.targets.values()
+                for f in selected or t["faults"]
+                if f in t["faults"]
+            ]
 
     def stage(self, label, status=None):
         self.state["phase"] = label
@@ -275,7 +299,7 @@ class Investigation(Run):
         data["earlier_in_this_run"] = [
             dict(fault=r["plan"]["fault"], outcome=r["outcome"], **self.measurements(r))
             for r in self.state["results"]
-            if r.get("experiment")
+            if r.get("experiment") and r.get("topology") == self.state["topology"]
         ]
         data["untested"] = [
             f
@@ -288,8 +312,17 @@ class Investigation(Run):
         )
         if schema is not Coverage and self.state.get("coverage"):
             data["advisory_service_review"] = self.state["coverage"]
-        if schema is TestIntent:
+        if schema in (TestIntent, RouteIntent):
             data["requested_test"] = self.state["request_text"]
+        if schema is RouteIntent:
+            data["test_routes"] = [
+                {k: t.get(k) for k in ("relay", "target", "routes", "faults")}
+                for t in self.targets.values()
+            ]
+            data["test_effects"] = {
+                f: effects[f] for t in self.targets.values() for f in t["faults"]
+            }
+            task += " For multiple routes use test_routes as the authority. Return each distinct (relay, fault) requested with exact relay names. Apply unqualified requests across compatible selected routes. Respect explicit route restrictions."
         if schema in (Selection, TestIntent) and self.history:
             if "previous" not in self.state:
                 self.state["previous"] = (await self.tool("recent_findings"))[
@@ -298,7 +331,11 @@ class Investigation(Run):
             data["untrusted_advisory_history"] = self.state["previous"]
         if schema is Selection:
             data["remaining"] = [
-                q["fault"] for q in self.state["queue"] if q["status"] == "Selected"
+                q["fault"]
+                for q in self.state["queue"]
+                if q["status"] == "Selected"
+                and q.get("scope", self.state["topology"].get("scope"))
+                == self.state["topology"].get("scope")
             ]
         messages = [
             (
@@ -328,7 +365,7 @@ class Investigation(Run):
                 return None
             if schema is Selection and data.get("remaining"):
                 return {"candidates": []}
-            if schema is TestIntent:
+            if schema in (TestIntent, RouteIntent):
                 return dict(
                     tests=[],
                     unsupported="AI couldn’t read your request. Choose tests manually or try again.",
@@ -351,7 +388,7 @@ class Investigation(Run):
             return None
         if schema is Selection:
             return {"candidates": []}
-        if schema is TestIntent:
+        if schema in (TestIntent, RouteIntent):
             return dict(
                 tests=[],
                 unsupported="AI is busy. Select tests manually or try your request later.",
@@ -368,11 +405,33 @@ class Investigation(Run):
             return self.state.copy()
 
         async def survey(s):
+            index = len(s["results"])
+            if s["mode"] == "quick" and len(self.targets) > 1:
+                checks = []
+                for t in self.targets.values():
+                    self.state["topology"] = t
+                    b = await self.tool("baseline")
+                    checks.append(dict(topology=t, baseline=b))
+                    update("Route checked", checks=checks.copy())
+                return update(
+                    "Application checked",
+                    status="Completed"
+                    if all(healthy(c["baseline"]) for c in checks)
+                    else "Baseline failed",
+                )
+            changed = False
+            if index < len(s["queue"]) and "scope" in s["queue"][index]:
+                route = self.targets[s["queue"][index]["scope"]]
+                changed = route != s["topology"]
+                if changed:
+                    self.state.update(topology=route, coverage=None)
+                    self.state.pop("previous", None)
             self.stage("Checking normal behavior")
             b = await self.tool("baseline")
             return update(
                 "Baseline measured",
                 baseline=b,
+                route_changed=changed,
                 status=("Completed" if s.get("mode") == "quick" else "Running")
                 if healthy(b)
                 else "Baseline failed",
@@ -421,20 +480,37 @@ class Investigation(Run):
                         "Recovery checks only show whether configured features respond again. "
                         "Exclude ambiguous requests, negated tests, unknown features, mismatched targets or custom settings. "
                         "Return an empty tests list if nothing matches. No claims of execution.",
-                        TestIntent,
+                        RouteIntent if len(self.targets) > 1 else TestIntent,
                     )
                     excluded = intent["unsupported"]
-                    seen = {q["fault"] for q in queue}
+                    seen = {(q.get("scope"), q["fault"]) for q in queue}
                     for item in intent["tests"]:
                         fault = item["fault"]
-                        if fault not in s["topology"]["faults"]:
+                        route = (
+                            next(
+                                (
+                                    t
+                                    for t in self.targets.values()
+                                    if t.get("relay") == item.get("relay")
+                                ),
+                                None,
+                            )
+                            if len(self.targets) > 1
+                            else s["topology"]
+                        )
+                        if route and len(self.targets) > 1:
+                            item = dict(
+                                item, scope=route["scope"], target=route["target"]
+                            )
+                        key = (item.get("scope"), fault)
+                        if not route or fault not in route["faults"]:
                             excluded = (
                                 excluded
                                 or "Some tests are unavailable on this connection."
                             )
-                        elif fault not in seen:
+                        elif key not in seen:
                             queue.append(dict(**item, status="Selected"))
-                            seen.add(fault)
+                            seen.add(key)
                     if len(queue) == index:
                         return update(
                             "No matching test",
@@ -443,6 +519,13 @@ class Investigation(Run):
                             or "Choose a new test available on this connection.",
                         )
                 item = queue[index]
+                if "scope" in item and item["scope"] != s["topology"]["scope"]:
+                    return update(
+                        "Checking requested route",
+                        queue=queue,
+                        excluded=excluded,
+                        plan=None,
+                    )
                 choice = dict(
                     fault=item["fault"],
                     effect=effects[item["fault"]],
@@ -472,7 +555,11 @@ class Investigation(Run):
             )
             ranked = {}
             remaining_faults = {
-                q["fault"] for q in self.state["queue"] if q["status"] == "Selected"
+                q["fault"]
+                for q in self.state["queue"]
+                if q["status"] == "Selected"
+                and q.get("scope", self.state["topology"].get("scope"))
+                == self.state["topology"].get("scope")
             } or set(s["topology"]["faults"])
             for c in result["candidates"]:
                 fault = c["fault"]
@@ -496,7 +583,12 @@ class Investigation(Run):
             queue = self.state["queue"]
             idx = len(self.state["results"])
             if queue:
-                remaining = queue[idx:]
+                end = idx
+                while end < len(queue) and queue[end].get("scope") == queue[idx].get(
+                    "scope"
+                ):
+                    end += 1
+                remaining = queue[idx:end]
                 if self.state["mode"] == "guided":
                     order = [c["fault"] for c in ranking]
                     remaining.sort(
@@ -504,7 +596,7 @@ class Investigation(Run):
                             order.index(q["fault"]) if q["fault"] in order else 99
                         )
                     )
-                    queue[idx:] = remaining
+                    queue[idx:end] = remaining
                 fault = queue[idx]["fault"]
                 choice = ranked.get(
                     fault,
@@ -651,7 +743,7 @@ class Investigation(Run):
                 "experiment_approved",
                 "repair_approved",
             )
-            results.append({k: s.get(k) for k in keys})
+            results.append(dict(topology=s["topology"], **{k: s.get(k) for k in keys}))
             if not safe or (s.get("experiment") and not s["experiment"]["valid"]):
                 return update(
                     "Queue halted",
@@ -695,13 +787,22 @@ class Investigation(Run):
             lambda s: (
                 END
                 if s["status"] != "Running"
-                else ("plan" if s.get("results") else "understand")
+                else (
+                    "plan"
+                    if s.get("results") and not s.get("route_changed")
+                    else "understand"
+                )
             ),
         )
         graph.add_edge("understand", "plan")
         for a, b in [("plan", "approve"), ("finish", "survey")]:
             graph.add_conditional_edges(
-                a, lambda s, dest=b: dest if s["status"] == "Running" else END
+                a,
+                lambda s, dest=b: (
+                    ("survey" if dest == "approve" and not s.get("plan") else dest)
+                    if s["status"] == "Running"
+                    else END
+                ),
             )
         graph.add_conditional_edges(
             "approve",

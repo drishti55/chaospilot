@@ -118,3 +118,13 @@ The database profile uses port 3100 and disables idle database pooling to exerci
 Replace APP_ID with `--check` for normal requests only or `--stop` to stop the profile while retaining volumes. Starting a profile recreates its relay. Stop the previous worker before reconnecting. Each experiment still needs its own approval.
 
 For the live Railway dashboard, append `railway` after APP_ID and use the token from that dashboard. The test services still run locally.
+
+## One registration for multiple routes
+
+Register the staging application once and use its ID and token for the entire deployment. Supply one local policy per test relay, up to six in total. Each policy must reference the same project, services and containers. Review all policies before confirming the project name.
+
+```sh
+python -m connector compose.yaml web.json --also api.json --also database.json --also cache.json --overlay checks.yaml --connect http://127.0.0.1:8093/api/apps/APP_ID
+```
+
+**Whole application** includes all configured routes. A discovered service without a policy cannot receive faults. Quick check runs the read-only probes on each selected route. For failure tests, select fault types to apply where supported or leave AI-guided selection empty across multiple routes to queue all permitted pairs. Review each proposal independently. An unhealthy baseline or unconfirmed recovery stops the sequence. Replay uses the original route policy.

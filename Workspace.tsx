@@ -723,13 +723,22 @@ function Desk({ app, page, tab, go, token, saveToken, children }: any) {
     [err, warn] = useState(""),
     [busy, wait] = useState(true),
     [connection, message] = useState("");
+  const [picked, pick] = useState<string[] | null>(null);
+  const [mapScope, showRoute] = useState("");
+  const routes: any[] = system?.targets || [];
+  const chosen = routes.filter((r) => !picked || picked.includes(r.scope));
+  const scopes = chosen.map((r) => r.scope);
+  const routeName = (r: any) => r.relay + " → " + r.target;
+  const mapRoute = routes.find((r) => r.scope === mapScope) || system?.topology;
   const s = run?.state || {},
     pending = run?.pending,
     running = s.status === "Running",
-    t = system?.topology,
+    t = chosen[0] || system?.topology,
     online = system?.online,
     top = s.topology || t;
-  const list = t?.faults || [],
+  const list = routes.length
+      ? [...new Set<string>(chosen.flatMap((r) => r.faults))]
+      : t?.faults || [],
     selected = tests.filter((f) => list.includes(f)),
     results = s.results || [],
     q = s.queue || [],
@@ -822,12 +831,12 @@ function Desk({ app, page, tab, go, token, saveToken, children }: any) {
             ? "&replay=" + run.id + (index >= 0 ? "&item=" + index : "")
             : ""),
         quick
-          ? { mode: "quick", tests: [], memory: false }
+          ? { scopes, mode: "quick", tests: [], memory: false }
           : replay
             ? { memory: false }
             : mode === "describe"
-              ? { mode, memory, request_text: requestText.trim() }
-              : { mode, memory, tests: selected },
+              ? { scopes, mode, memory, request_text: requestText.trim() }
+              : { scopes, mode, memory, tests: selected },
       );
       go(3);
       const r = await api("runs/" + job.id);
@@ -886,11 +895,17 @@ function Desk({ app, page, tab, go, token, saveToken, children }: any) {
           <span>
             {limit === 3 && h.summary?.queue?.length > 0 ? (
               <small>
-                {h.summary.queue.map((x) => name(x.fault)).join(" · ")}
+                {h.summary.queue.some((x) => x.relay)
+                  ? h.summary.queue.length +
+                    " tests across " +
+                    new Set(h.summary.queue.map((x) => x.relay)).size +
+                    " routes"
+                  : h.summary.queue.map((x) => name(x.fault)).join(" · ")}
               </small>
             ) : (
               h.summary?.queue?.map((x) => (
-                <small key={x.fault}>
+                <small key={(x.scope || "") + x.fault}>
+                  {x.relay && routeName(x) + " · "}
                   {name(x.fault)} · {x.status} {outcome(x.outcome)}{" "}
                   {x.recovery != null &&
                     (x.recovery ? " · Recovered" : " · Recovery failed")}{" "}
@@ -937,9 +952,11 @@ function Desk({ app, page, tab, go, token, saveToken, children }: any) {
         online &&
         !running &&
         s.status === "Completed" &&
-        t?.scope === top?.scope &&
-        list.includes(r.finding?.next_test)
+        (managed ||
+          routes.some((x) => x.scope === (r.topology || top)?.scope)) &&
+        (r.topology || top)?.faults.includes(r.finding?.next_test)
           ? () => {
+              if (!managed) pick([(r.topology || top).scope]);
               set([r.finding.next_test]);
               choose("custom");
               goal(s.objective);
@@ -948,7 +965,7 @@ function Desk({ app, page, tab, go, token, saveToken, children }: any) {
           : null
       }
       s={{ ...r, prior_rows: s.prior_rows }}
-      t={top}
+      t={r.topology || top}
       replay={
         !managed &&
         online &&
@@ -1051,7 +1068,18 @@ function Desk({ app, page, tab, go, token, saveToken, children }: any) {
             <div>
               <Activity />
               <small>Latest baseline</small>
-              <b>{score(last?.baseline)}</b>
+              <b>
+                {score(
+                  last?.checks?.reduce(
+                    (m, c) => ({
+                      valid: m.valid && c.baseline.valid,
+                      passed: m.passed + c.baseline.passed,
+                      total: m.total + c.baseline.total,
+                    }),
+                    { valid: true, passed: 0, total: 0 },
+                  ) || last?.baseline,
+                )}
+              </b>
             </div>
             <div>
               <Network />
@@ -1088,11 +1116,32 @@ function Desk({ app, page, tab, go, token, saveToken, children }: any) {
               {summary(finding)}
             </section>
           )}
-          {t && (
+          {routes.length > 1 && (
+            <div className="row">
+              {routes.map((r) => (
+                <button
+                  key={r.scope}
+                  className={mapRoute.scope === r.scope ? "chosen" : ""}
+                  aria-pressed={mapRoute.scope === r.scope}
+                  onClick={() => showRoute(r.scope)}
+                >
+                  {routeName(r)}
+                </button>
+              ))}
+            </div>
+          )}
+          {mapRoute && (
             <MapView
-              t={t}
-              active={current?.status === "Running"}
-              recovery={last?.recovery}
+              key={mapRoute.scope}
+              t={mapRoute}
+              active={
+                current?.status === "Running" && mapRoute.scope === top?.scope
+              }
+              recovery={
+                mapRoute.scope === last?.topology?.scope
+                  ? last?.recovery
+                  : undefined
+              }
             />
           )}
           {rows(3)}
@@ -1144,12 +1193,64 @@ function Desk({ app, page, tab, go, token, saveToken, children }: any) {
               </a>
             </div>
           )}
+          {routes.length > 1 && (
+            <section>
+              <header>
+                <h2>Test scope</h2>
+                <button
+                  className={chosen.length === routes.length ? "chosen" : ""}
+                  aria-pressed={chosen.length === routes.length}
+                  onClick={() => pick(null)}
+                >
+                  Whole application
+                </button>
+              </header>
+              <div className="grid">
+                {routes.map((r) => (
+                  <label
+                    key={r.scope}
+                    className={chosen.includes(r) ? "chosen" : ""}
+                  >
+                    <b>
+                      <input
+                        type="checkbox"
+                        checked={chosen.includes(r)}
+                        onChange={() =>
+                          pick(
+                            chosen.includes(r)
+                              ? scopes.filter((k) => k !== r.scope)
+                              : [...scopes, r.scope],
+                          )
+                        }
+                      />
+                      {routeName(r)}
+                    </b>
+                    <small>
+                      {r.budgets.length} checks ·{" "}
+                      {r.faults.map(name).join(" · ")}
+                    </small>
+                  </label>
+                ))}
+              </div>
+              <p>
+                {chosen.length} of {routes.length} configured routes selected.{" "}
+                {tab === "quick"
+                  ? "Read-only checks run on each selected route."
+                  : "Each fault needs approval. We check recovery before moving to the next test."}
+              </p>
+            </section>
+          )}
           {!managed && tab === "quick" ? (
             <section>
               <header>
                 <h2>Quick check</h2>
                 <button
-                  disabled={!online || busy || running}
+                  disabled={
+                    !online ||
+                    busy ||
+                    running ||
+                    (routes.length > 0 && !chosen.length)
+                  }
                   onClick={() => start(undefined, true)}
                 >
                   Check now
@@ -1187,7 +1288,16 @@ function Desk({ app, page, tab, go, token, saveToken, children }: any) {
                   Every test also checks recovery. Correctness covers only the
                   configured assertions.
                 </p>
-                <Routes t={t} />
+                {routes.length > 1 ? (
+                  chosen.map((r) => (
+                    <details key={r.scope}>
+                      <summary>{routeName(r)}</summary>
+                      <Routes t={r} />
+                    </details>
+                  ))
+                ) : (
+                  <Routes t={t} />
+                )}
                 {!managed && (
                   <details>
                     <summary>What else could we test?</summary>
@@ -1256,7 +1366,9 @@ function Desk({ app, page, tab, go, token, saveToken, children }: any) {
                       the report. Leave out passwords and tokens.
                     </small>
                     <p>
-                      Available for {t.target} · {list.map(name).join(" · ")}
+                      Available for{" "}
+                      {routes.length > 1 ? chosen.length + " routes" : t.target}{" "}
+                      · {list.map(name).join(" · ")}
                     </p>
                     <small>
                       We’ll check normal responses first. You review the plan
@@ -1267,12 +1379,18 @@ function Desk({ app, page, tab, go, token, saveToken, children }: any) {
                   <>
                     <p>
                       {mode === "guided"
-                        ? "Let AI pick one test or choose several for AI to put in order."
+                        ? chosen.length > 1
+                          ? "AI ranks all permitted tests per route unless you select specific tests."
+                          : "Let AI pick one test or choose several for AI to put in order."
                         : "Pick your tests and set their order."}{" "}
                       Each test requires your approval.
                     </p>
                     <header>
-                      <b>Target · {t.target}</b>
+                      <b>
+                        {routes.length > 1
+                          ? "Tests by route"
+                          : "Target · " + t.target}
+                      </b>
                       <button
                         onClick={() =>
                           set(selected.length === list.length ? [] : list)
@@ -1309,7 +1427,16 @@ function Desk({ app, page, tab, go, token, saveToken, children }: any) {
                                 }
                               />
                             </b>
-                            <Scope t={t} f={f} />
+                            {routes.length > 1 ? (
+                              <small>
+                                {chosen
+                                  .filter((r) => r.faults.includes(f))
+                                  .map(routeName)
+                                  .join(" · ")}
+                              </small>
+                            ) : (
+                              <Scope t={t} f={f} />
+                            )}
                           </label>
                         );
                       })}
@@ -1689,7 +1816,8 @@ function Desk({ app, page, tab, go, token, saveToken, children }: any) {
                 {q.map((x, i) => (
                   <div className="line" key={i}>
                     <b>
-                      {i + 1}　{name(x.fault)}
+                      {i + 1}　{x.relay && routeName(x) + " · "}
+                      {name(x.fault)}
                     </b>
                     {outcome(x.outcome)} {x.status}{" "}
                     {x.repair && " · Repair " + x.repair}
@@ -1754,6 +1882,7 @@ function Desk({ app, page, tab, go, token, saveToken, children }: any) {
                     ? " · AI pick"
                     : ""}
                 </small>
+                {top?.relay && <h3>{routeName(top)}</h3>}
                 <ApprovalStory
                   t={top}
                   s={s}
@@ -1827,8 +1956,17 @@ function Desk({ app, page, tab, go, token, saveToken, children }: any) {
                 )}
               </section>
             )}
+            {s.checks?.map((c) => (
+              <section key={c.topology.scope}>
+                <h2>
+                  {routeName(c.topology)} · {score(c.baseline)}
+                </h2>
+                {report({ ...c, mode: "quick" }, -1)}
+              </section>
+            ))}
             {page === 3 && top && (
               <MapView
+                key={top.scope}
                 t={top}
                 active={current?.status === "Running"}
                 recovery={s.recovery}
@@ -1853,14 +1991,41 @@ function Desk({ app, page, tab, go, token, saveToken, children }: any) {
                     results.
                   </section>
                 )}
-                {!results.length && !s.baseline && (
+                {!results.length && !s.baseline && !s.checks && (
                   <section>
                     {running
                       ? "Waiting for the first checks."
                       : "This run has no measurements."}
                   </section>
                 )}
-                {results.map(report)}
+                {q.some((x) => x.relay) && (
+                  <section>
+                    <h2>Application results</h2>
+                    {q.map((x, i) => (
+                      <div className="line" key={i}>
+                        <b>
+                          {routeName(x)} · {name(x.fault)}
+                        </b>
+                        <span>
+                          {outcome(x.outcome)} {x.status}
+                        </span>
+                        <span>
+                          {x.recovery == null
+                            ? ""
+                            : x.recovery
+                              ? "Recovered"
+                              : "Recovery failed"}
+                        </span>
+                      </div>
+                    ))}
+                  </section>
+                )}
+                {results.map((r, i) => (
+                  <div key={i}>
+                    {r.topology?.relay && <h3>{routeName(r.topology)}</h3>}
+                    {report(r, i)}
+                  </div>
+                ))}
               </>
             )}
             {(page === 4 || !results.length) &&
